@@ -53,6 +53,15 @@ pub(super) struct State {
     /// 渲染期只登记 key，真正的 entries 写入与后台检查在 cx.defer 中执行
     pending_checks: std::collections::BTreeSet<String>,
 }
+impl State {
+    fn is_preparing(&self, request: &Request, job_active: bool) -> bool {
+        job_active
+            && self
+                .preparing
+                .as_ref()
+                .is_some_and(|active| active.key() == request.key())
+    }
+}
 
 /// A read-only view for setup. Checks and downloads keep the same ownership as Settings.
 pub(crate) struct ModelSetupSnapshot {
@@ -94,7 +103,8 @@ impl Desktop {
             checking: entry.is_none_or(|entry| entry.checking),
             result: entry.and_then(|entry| entry.result.clone()),
             device_issue: self.model_device_issue(provider),
-            preparing: matching && self.kind == Kind::Models && self.job.is_some(),
+            preparing: state
+                .is_preparing(&request, self.kind == Kind::Models && self.job.is_some()),
             notice: matching.then(|| state.result.clone()).flatten(),
             cancelled: matching && state.cancelled,
         }
@@ -491,9 +501,7 @@ impl Desktop {
             let being_prepared = self
                 .settings_ui
                 .model_diagnostics
-                .preparing
-                .as_ref()
-                .is_some_and(|request| request.key() == key);
+                .is_preparing(&request, self.kind == Kind::Models && self.job.is_some());
             let (kind, label, description) = if being_prepared {
                 (
                     BadgeKind::Progress,
@@ -667,14 +675,10 @@ impl Desktop {
                 ));
             }
         }
-        let active = self.kind == Kind::Models
-            && self.job.is_some()
-            && self
-                .settings_ui
-                .model_diagnostics
-                .preparing
-                .as_ref()
-                .is_some_and(|active| active.key() == key);
+        let active = self
+            .settings_ui
+            .model_diagnostics
+            .is_preparing(&request, self.kind == Kind::Models && self.job.is_some());
         let request_for_check = request.clone();
         let mut actions = h_flex().w_full().min_w_0().gap_2().flex_wrap().child(
             control(SharedString::from(format!("recheck-model-{key}")))
@@ -1064,5 +1068,26 @@ impl Desktop {
             }
             None => (true, "尚未检查识别模型。".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Request, State};
+    use course2md::config::AsrProvider;
+    use std::path::Path;
+
+    #[test]
+    fn completed_model_preparation_does_not_stay_in_progress() {
+        let request = Request::new(AsrProvider::Coreml, None, Path::new("/models"));
+        let state = State {
+            preparing: Some(request.clone()),
+            ..Default::default()
+        };
+        assert!(state.is_preparing(&request, true));
+        // The request remains available for completion notices and logs.
+        assert!(!state.is_preparing(&request, false));
+        let other = Request::new(AsrProvider::Coreml, Some("whisper"), Path::new("/models"));
+        assert!(!state.is_preparing(&other, true));
     }
 }
