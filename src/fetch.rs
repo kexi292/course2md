@@ -159,6 +159,8 @@ struct ExtractorInfo {
     #[serde(default)]
     automatic_captions: Option<OrderedTracks>,
     #[serde(default)]
+    availability: Option<String>,
+    #[serde(default)]
     entries: Option<Vec<Option<ExtractorInfo>>>,
 }
 
@@ -193,6 +195,27 @@ fn concrete_url(info: &ExtractorInfo) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A YouTube channel home page resolves to one nested playlist per tab. Expand the
+/// video and live tabs in place; Shorts are fragments rather than course material.
+fn channel_tab_entries(entries: Vec<Option<ExtractorInfo>>) -> Vec<Option<ExtractorInfo>> {
+    let mut flattened = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match entry {
+            Some(tab) if extractor_name(&tab) == "youtube:tab" && tab.entries.is_some() => {
+                let is_shorts = tab
+                    .webpage_url
+                    .as_deref()
+                    .is_some_and(|url| url.trim_end_matches('/').ends_with("/shorts"));
+                if !is_shorts {
+                    flattened.extend(tab.entries.unwrap_or_default());
+                }
+            }
+            entry => flattened.push(entry),
+        }
+    }
+    flattened
+}
+
 /// Parse one metadata response from a subtitle-enabled, flat-playlist extraction.
 /// Successful extraction can still contain explicit subtitle permission warnings.
 pub fn parse_online_probe(bytes: &[u8], input: &str, diagnostics: &str) -> Result<OnlineProbe> {
@@ -207,7 +230,7 @@ pub fn parse_online_probe(bytes: &[u8], input: &str, diagnostics: &str) -> Resul
     if info.kind == "playlist" || info.entries.is_some() {
         let mut candidates = Vec::new();
         let mut unavailable_entries = 0;
-        for entry in info.entries.unwrap_or_default() {
+        for entry in channel_tab_entries(info.entries.unwrap_or_default()) {
             let Some(entry) = entry else {
                 unavailable_entries += 1;
                 continue;
@@ -216,7 +239,9 @@ pub fn parse_online_probe(bytes: &[u8], input: &str, diagnostics: &str) -> Resul
                 unavailable_entries += 1;
                 continue;
             };
-            if matches!(entry.kind.as_str(), "playlist" | "multi_video") || entry.entries.is_some()
+            if matches!(entry.kind.as_str(), "playlist" | "multi_video")
+                || entry.entries.is_some()
+                || entry.availability.as_deref() == Some("subscriber_only")
             {
                 unavailable_entries += 1;
                 continue;
@@ -1113,6 +1138,36 @@ mod tests {
         ] {
             assert!(!is_deterministic_download_error(text), "{text}");
         }
+    }
+
+    #[test]
+    fn channel_home_expands_video_and_live_tabs() {
+        let result = parse_online_probe(
+            br#"{"_type":"playlist","title":"Channel","entries":[
+                {"_type":"playlist","extractor":"youtube:tab","webpage_url":"https://www.youtube.com/@c/videos","entries":[
+                    {"_type":"url","ie_key":"Youtube","id":"aaaaaaaaaaa","url":"https://www.youtube.com/watch?v=aaaaaaaaaaa","title":"A"},
+                    {"_type":"url","ie_key":"Youtube","id":"bbbbbbbbbbb","url":"https://www.youtube.com/watch?v=bbbbbbbbbbb","title":"B","availability":"subscriber_only"}]},
+                {"_type":"playlist","extractor":"youtube:tab","webpage_url":"https://www.youtube.com/@c/streams","entries":[
+                    {"_type":"url","ie_key":"Youtube","id":"ccccccccccc","url":"https://www.youtube.com/watch?v=ccccccccccc","title":"C"},
+                    {"_type":"url","ie_key":"Youtube","id":"aaaaaaaaaaa","url":"https://www.youtube.com/watch?v=aaaaaaaaaaa","title":"A"}]},
+                {"_type":"playlist","extractor":"youtube:tab","webpage_url":"https://www.youtube.com/@c/shorts","entries":[
+                    {"_type":"url","ie_key":"Youtube","id":"ddddddddddd","url":"https://www.youtube.com/shorts/ddddddddddd","title":"D"}]}]}"#,
+            "https://www.youtube.com/@c",
+            "",
+        )
+        .unwrap();
+        let OnlineProbe::Collection {
+            candidates,
+            unavailable_entries,
+            ..
+        } = result
+        else {
+            panic!("expected collection")
+        };
+        let titles: Vec<_> = candidates.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["A", "C"]);
+        assert_eq!(unavailable_entries, 1);
+        assert!(candidates.iter().all(|candidate| candidate.identity.is_some()));
     }
 
     #[test]
