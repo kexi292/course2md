@@ -56,6 +56,11 @@ impl NoteLanguage {
 
 /// 每次请求合并的语音段数。
 const BATCH: usize = 20;
+/// 每次校对请求的原文字数上限（至少一段）。没有截图时整段视频是一个小节，
+/// 20 段可达近万字，回复会写满 max_tokens 被截断。
+const MAX_BATCH_CHARS: usize = 1500;
+/// 回复因长度被截断的错误标记：校对据此把批次拆半重发。
+const RESPONSE_TRUNCATED: &str = "[response_truncated]";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -312,11 +317,17 @@ pub fn polish_sections_report(
     let batch = if stage == "translation" { 1 } else { BATCH };
     let cross_sections =
         !s.vision && stage != "translation" && crate::dispatch::cross_section_batches(purpose)?;
+    let char_limit = stage != "translation" && crate::dispatch::char_limited_batches(purpose)?;
     let mut chunks: Vec<(usize, Vec<&mut TranscriptEvent>)> = Vec::new();
     for (si, sec) in sections.iter_mut().enumerate() {
         for event in &mut sec.speech {
+            let length = event.text.chars().count();
             if chunks.last().is_none_or(|(previous, chunk)| {
-                chunk.len() == batch || (!cross_sections && *previous != si)
+                chunk.len() == batch
+                    || (!cross_sections && *previous != si)
+                    || (char_limit
+                        && chunk.iter().map(|e| e.text.chars().count()).sum::<usize>() + length
+                            > MAX_BATCH_CHARS)
             }) {
                 chunks.push((si, Vec::new()));
             }
@@ -511,6 +522,14 @@ fn polish_chunk(
         crate::render::fmt_ts(chunk.last().unwrap().end)
     );
     match chat(agent, s, &items, image_b64, &description) {
+        Err(error) if chunk.len() > 1 && format!("{error:#}").contains(RESPONSE_TRUNCATED) => {
+            // A truncated reply cannot be applied; each half is a new, smaller request.
+            record_chunk(purpose, chunk, "split_after_truncation");
+            let (first, second) = chunk.split_at_mut(chunk.len() / 2);
+            let (a, b) = polish_chunk(agent, s, first, image_b64, warned);
+            let (c, d) = polish_chunk(agent, s, second, image_b64, warned);
+            (a + c, b + d)
+        }
         Ok(polished) => {
             let mismatched = apply_polish(chunk, &polished, s.note_language);
             if mismatched {
@@ -1023,6 +1042,23 @@ fn request_chat_once(
 }
 
 fn validate_chat_response(
+    value: &serde_json::Value,
+    body: &serde_json::Value,
+    purpose: &str,
+) -> Result<()> {
+    let result = validate_chat_content(value, body, purpose);
+    // Only an otherwise unusable reply counts as truncated; a complete one is kept.
+    match result {
+        Err(error) if value["choices"][0]["finish_reason"].as_str() == Some("length") => {
+            Err(error.context(format!(
+                "回复达到长度上限被截断 / Reply was cut off at the length limit {RESPONSE_TRUNCATED}"
+            )))
+        }
+        result => result,
+    }
+}
+
+fn validate_chat_content(
     value: &serde_json::Value,
     body: &serde_json::Value,
     purpose: &str,
