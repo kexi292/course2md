@@ -61,6 +61,7 @@ const BATCH: usize = 20;
 const MAX_BATCH_CHARS: usize = 1500;
 /// 回复因长度被截断的错误标记：校对据此把批次拆半重发。
 const RESPONSE_TRUNCATED: &str = "[response_truncated]";
+const SEGMENT_MISMATCH: &str = "[segment_mismatch]";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -522,9 +523,9 @@ fn polish_chunk(
         crate::render::fmt_ts(chunk.last().unwrap().end)
     );
     match chat(agent, s, &items, image_b64, &description) {
-        Err(error) if chunk.len() > 1 && format!("{error:#}").contains(RESPONSE_TRUNCATED) => {
-            // A truncated reply cannot be applied; each half is a new, smaller request.
-            record_chunk(purpose, chunk, "split_after_truncation");
+        Err(error) if chunk.len() > 1 && split_reason(&error).is_some() => {
+            // An unusable reply is retried as two smaller, new requests.
+            record_chunk(purpose, chunk, split_reason(&error).unwrap_or_default());
             let (first, second) = chunk.split_at_mut(chunk.len() / 2);
             let (a, b) = polish_chunk(agent, s, first, image_b64, warned);
             let (c, d) = polish_chunk(agent, s, second, image_b64, warned);
@@ -1041,6 +1042,18 @@ fn request_chat_once(
     })
 }
 
+/// Why a failed batch may be split and resent, if it may.
+fn split_reason(error: &anyhow::Error) -> Option<&'static str> {
+    let message = format!("{error:#}");
+    if message.contains(RESPONSE_TRUNCATED) {
+        Some("split_after_truncation")
+    } else if message.contains(SEGMENT_MISMATCH) {
+        Some("split_after_mismatch")
+    } else {
+        None
+    }
+}
+
 fn validate_chat_response(
     value: &serde_json::Value,
     body: &serde_json::Value,
@@ -1090,7 +1103,7 @@ fn validate_chat_content(
         let expected = serde_json::from_str::<Vec<serde_json::Value>>(input)?.len();
         anyhow::ensure!(
             segment_ids_match(&parsed, expected),
-            "校对结果与原文段落不对应，已保留原文 / Proofread segments do not match the input"
+            "校对结果与原文段落不对应，已保留原文 / Proofread segments do not match the input {SEGMENT_MISMATCH}"
         );
         if purpose == "translation" {
             anyhow::ensure!(
