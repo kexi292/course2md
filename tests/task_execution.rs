@@ -53,7 +53,7 @@ fn run(root: &Path, request: &Request) -> Output {
     let config = root.join("config/course2md");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("config.toml"), "[broken").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_course2md"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_course2mdke"))
         .arg("run-task")
         .current_dir(root)
         .env("XDG_CONFIG_HOME", root.join("config"))
@@ -142,7 +142,7 @@ fn scanning_finishes_before_a_slow_screenshot_reports_progress_with_estimated_to
     let mut request = request(root.path(), &video);
     request.duration = 18.;
     request.config.defaults.sample_interval = Some(1.);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_course2md"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_course2mdke"))
         .arg("run-task")
         .env("PATH", std::env::join_paths(paths).unwrap())
         .env("XDG_CONFIG_HOME", root.path().join("config"))

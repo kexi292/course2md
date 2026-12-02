@@ -63,7 +63,7 @@ jobs:
         run: uv run python desktop/scripts/package.py
       - uses: actions/upload-artifact@v4
         with:
-          name: course2md-desktop-${{ runner.os }}
+          name: course2mdke-desktop-${{ runner.os }}
           path: |
             desktop/target/packages/*.zip
             desktop/target/packages/*.tar.gz

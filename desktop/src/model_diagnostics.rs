@@ -352,7 +352,7 @@ impl Desktop {
                         .label("下载完整应用")
                         .self_start()
                         .on_click(|_, _, cx| {
-                            cx.open_url("https://github.com/mizorewww/course2md/releases")
+                            cx.open_url("https://github.com/kexi292/course2md/releases")
                         }),
                 );
         }

@@ -102,7 +102,7 @@ fn main() -> std::process::ExitCode {
             } else {
                 eprintln!("错误 / Error: {message}");
                 eprintln!(
-                    "帮助 / Help: course2md --help · 环境检查 / Check environment: course2md doctor"
+                    "帮助 / Help: course2mdke --help · 环境检查 / Check environment: course2mdke doctor"
                 );
             }
             std::process::ExitCode::FAILURE
@@ -332,7 +332,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             }
             if !args.asr {
                 println!(
-                    "云端语音密钥单独保留；使用 remove --asr 可清除。/ To also clear the cloud speech key, run: course2md remove --asr"
+                    "云端语音密钥单独保留；使用 remove --asr 可清除。/ To also clear the cloud speech key, run: course2mdke remove --asr"
                 );
             }
             Ok(())
@@ -343,13 +343,13 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 None => {
                     anyhow::ensure!(
                         std::env::args_os().len() == 1,
-                        "缺少视频来源 / Missing video source. 示例 / Example: course2md ./lecture.mp4"
+                        "缺少视频来源 / Missing video source. 示例 / Example: course2mdke ./lecture.mp4"
                     );
                     println!(
-                        "course2md — 将视频转换为图文笔记 / Turn videos into illustrated notes\n"
+                        "course2mdke — 将视频转换为图文笔记 / Turn videos into illustrated notes\n"
                     );
                     println!("{}", course2md::cli::QUICK_START);
-                    println!("全部参数 / All options: course2md --help");
+                    println!("全部参数 / All options: course2mdke --help");
                     return Ok(());
                 }
             };
@@ -683,10 +683,10 @@ fn print_model_status(status: &models::status::LocalModelStatus) {
     match status.state {
         CacheState::Cached | CacheState::Loaded => {}
         CacheState::Unsupported => println!(
-            "该后端不支持此模型 / This backend does not support the model; 可用模型见 / See: course2md models list"
+            "该后端不支持此模型 / This backend does not support the model; 可用模型见 / See: course2mdke models list"
         ),
         _ if status.can_prepare => println!(
-            "下载或修复 / Download or repair: course2md models prepare --provider {} --model {}",
+            "下载或修复 / Download or repair: course2mdke models prepare --provider {} --model {}",
             status.provider, status.model
         ),
         _ => {}

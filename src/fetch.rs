@@ -989,7 +989,7 @@ pub fn bilibili_retry_delay(stderr: &str, retries: usize) -> Option<std::time::D
         .map(std::time::Duration::from_secs)
 }
 
-pub const BILIBILI_412_HINT: &str = "Bilibili 暂时限制了请求（HTTP 412）。请稍后重试；若持续失败，请运行 course2md --login bilibili 登录或重新登录，更新 yt-dlp，并确认该链接能在浏览器播放，也可以导入已下载的本地视频。 / Bilibili is rate-limiting requests (HTTP 412). Retry later; if it keeps failing, run course2md --login bilibili to log in again, update yt-dlp, and confirm the link plays in a browser, or import a downloaded local video.";
+pub const BILIBILI_412_HINT: &str = "Bilibili 暂时限制了请求（HTTP 412）。请稍后重试；若持续失败，请运行 course2mdke --login bilibili 登录或重新登录，更新 yt-dlp，并确认该链接能在浏览器播放，也可以导入已下载的本地视频。 / Bilibili is rate-limiting requests (HTTP 412). Retry later; if it keeps failing, run course2mdke --login bilibili to log in again, update yt-dlp, and confirm the link plays in a browser, or import a downloaded local video.";
 
 #[cfg(all(test, unix))]
 async fn run(cmd: &mut Command) -> Result<String> {

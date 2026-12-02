@@ -3,7 +3,11 @@ name = "course2md-desktop"
 version = "2.0.0-rc.1"
 edition = "2024"
 license = "MIT"
-description = "Native course2md desktop application"
+description = "Native course2mdke desktop application"
+
+[[bin]]
+name = "course2mdke-desktop"
+path = "src/main.rs"
 
 [workspace]
 exclude = [".deps/zed", ".deps/component"]

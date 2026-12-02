@@ -1761,7 +1761,7 @@ fn main() {
             },
             |window, cx| {
                 startup_log("native window callback entered");
-                window.set_window_title("course2md");
+                window.set_window_title("course2mdke");
                 #[cfg(feature = "performance")]
                 performance::start(window, cx);
                 window
@@ -1836,7 +1836,7 @@ fn main() {
                 root
             },
         )
-        .expect("无法创建 course2md 窗口");
+        .expect("无法创建 course2mdke 窗口");
         startup_log("native window creation completed");
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -1855,10 +1855,10 @@ fn main() {
             KeyBinding::new("secondary-f", SearchContent, None),
         ]);
         cx.set_menus([
-            gpui::Menu::new("course2md").items([
-                gpui::MenuItem::action("关于 course2md", OpenAbout),
+            gpui::Menu::new("course2mdke").items([
+                gpui::MenuItem::action("关于 course2mdke", OpenAbout),
                 gpui::MenuItem::action("设置…", OpenSettings),
-                gpui::MenuItem::action("退出 course2md", Quit),
+                gpui::MenuItem::action("退出 course2mdke", Quit),
             ]),
             gpui::Menu::new("文件").items([gpui::MenuItem::action("导入视频", ImportVideo)]),
             gpui::Menu::new("查找")

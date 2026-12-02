@@ -6,7 +6,7 @@ set -uo pipefail
 VIDEO="${1:?usage: bench-mac.sh <video> [outdir]}"
 OUT="${2:-/tmp/c2m-bench}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN="$REPO/target/release/course2md"
+BIN="$REPO/target/release/course2mdke"
 PM_LOG="/tmp/c2m-pm.log"
 
 test -x "$BIN" || { echo "missing $BIN (run cargo build --release first)" >&2; exit 1; }

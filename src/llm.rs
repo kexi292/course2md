@@ -162,10 +162,10 @@ pub fn endpoint(base_url: &str) -> String {
 /// 校验配置可直接使用。
 pub fn validate(s: &LlmSettings) -> Result<()> {
     if s.base_url.trim().is_empty() {
-        bail!("未配置 LLM 服务地址。 / LLM base URL is missing. Run: course2md llm setup");
+        bail!("未配置 LLM 服务地址。 / LLM base URL is missing. Run: course2mdke llm setup");
     }
     if s.model.trim().is_empty() {
-        bail!("未配置 LLM 模型。 / LLM model is missing. Run: course2md llm setup");
+        bail!("未配置 LLM 模型。 / LLM model is missing. Run: course2mdke llm setup");
     }
     crate::config::ensure_http_url(&s.base_url)?;
     Ok(())
@@ -1237,7 +1237,7 @@ pub fn setup_interactive(
     }
     anyhow::ensure!(
         !cfg.llm.base_url.trim().is_empty() && !cfg.llm.model.trim().is_empty(),
-        "服务地址和模型名不能为空。交互设置请在终端运行 course2md llm setup；脚本请提供 --base-url <URL> --model <MODEL>（服务需要鉴权时加 --api-key）。 / Base URL and model are required. Run course2md llm setup in a terminal, or pass --base-url <URL> --model <MODEL> in scripts (add --api-key if authentication is required)."
+        "服务地址和模型名不能为空。交互设置请在终端运行 course2mdke llm setup；脚本请提供 --base-url <URL> --model <MODEL>（服务需要鉴权时加 --api-key）。 / Base URL and model are required. Run course2mdke llm setup in a terminal, or pass --base-url <URL> --model <MODEL> in scripts (add --api-key if authentication is required)."
     );
     // 容错：没写 scheme 时补 https://
     if !cfg.llm.base_url.is_empty() && !cfg.llm.base_url.contains("://") {
@@ -1308,7 +1308,7 @@ pub fn print_status(cfg: &crate::settings::ConfigFile) {
     println!("  并发请求 / Concurrent requests: {}", s.concurrency);
     println!("  使用提示 / Usage hint: {}", state(!s.disable_hint));
     if !s.enabled {
-        println!("开启润色 / Enable transcript polish: course2md llm setup");
+        println!("开启润色 / Enable transcript polish: course2mdke llm setup");
     }
 }
 

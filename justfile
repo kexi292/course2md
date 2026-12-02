@@ -1,4 +1,4 @@
-# Install this checkout as /Applications/course2md.app and open it.
+# Install this checkout as /Applications/course2mdke.app and open it.
 install:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -13,7 +13,7 @@ install:
     cargo build --release
     cargo build --release --manifest-path desktop/Cargo.toml
 
-    app=desktop/target/install/course2md.app
+    app=desktop/target/install/course2mdke.app
     bin="$app/Contents/MacOS"
     res="$app/Contents/Resources"
     rm -rf "$app"
@@ -26,22 +26,22 @@ install:
     app = Path(sys.argv[1])
     version = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
     plistlib.dump({
-        "CFBundleName": "course2md",
-        "CFBundleDisplayName": "course2md",
-        "CFBundleIdentifier": "dev.course2md.desktop",
-        "CFBundleExecutable": "course2md-desktop",
+        "CFBundleName": "course2mdke",
+        "CFBundleDisplayName": "course2mdke",
+        "CFBundleIdentifier": "dev.course2mdke.desktop",
+        "CFBundleExecutable": "course2mdke-desktop",
         "CFBundlePackageType": "APPL",
         **macos_versions(version),
         "NSHighResolutionCapable": True,
         "NSPrincipalClass": "NSApplication",
         "LSMinimumSystemVersion": "15.0",
-        "CFBundleIconFile": "course2md.icns",
+        "CFBundleIconFile": "course2mdke.icns",
     }, (app / "Contents/Info.plist").open("wb"))
     PY
-    cp desktop/assets/icon.icns "$res/course2md.icns"
-    cp target/release/course2md "$bin/course2md"
-    cp desktop/target/release/course2md-desktop "$bin/course2md-desktop"
-    chmod 755 "$bin/course2md" "$bin/course2md-desktop"
+    cp desktop/assets/icon.icns "$res/course2mdke.icns"
+    cp target/release/course2mdke "$bin/course2mdke"
+    cp desktop/target/release/course2mdke-desktop "$bin/course2mdke-desktop"
+    chmod 755 "$bin/course2mdke" "$bin/course2mdke-desktop"
     if [[ -f target/release/mlx.metallib ]]; then
         cp target/release/mlx.metallib "$res/mlx.metallib"
         ln -s ../Resources/mlx.metallib "$bin/mlx.metallib"
@@ -49,20 +49,20 @@ install:
         echo "missing mlx.metallib from the CLI release build" >&2
         exit 1
     fi
-    codesign --force --sign - "$bin/course2md"
-    codesign --force --sign - "$bin/course2md-desktop"
+    codesign --force --sign - "$bin/course2mdke"
+    codesign --force --sign - "$bin/course2mdke-desktop"
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
 
-    dest=/Applications/course2md.app
-    if pgrep -f "$dest/Contents/MacOS/course2md-desktop" >/dev/null; then
-        osascript -e 'tell application "course2md" to quit' >/dev/null 2>&1 || true
+    dest=/Applications/course2mdke.app
+    if pgrep -f "$dest/Contents/MacOS/course2mdke-desktop" >/dev/null; then
+        osascript -e 'tell application "course2mdke" to quit' >/dev/null 2>&1 || true
         for _ in {1..30}; do
-            pgrep -f "$dest/Contents/MacOS/course2md-desktop" >/dev/null || break
+            pgrep -f "$dest/Contents/MacOS/course2mdke-desktop" >/dev/null || break
             sleep 0.3
         done
     fi
-    staging=/Applications/.course2md.app.installing
+    staging=/Applications/.course2mdke.app.installing
     rm -rf "$staging"
     ditto "$app" "$staging"
     rm -rf "$dest"

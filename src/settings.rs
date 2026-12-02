@@ -179,10 +179,10 @@ pub fn template() -> String {
         )
 }
 
-const TEMPLATE: &str = r#"# course2md 配置 / Configuration
+const TEMPLATE: &str = r#"# course2mdke 配置 / Configuration
 # 优先级：命令行 > 本文件 > 内置默认 / Priority: CLI > this file > built-in defaults
 # 取消注释以设置默认值 / Uncomment values to set defaults
-# 查看当前设置：course2md config show / View settings: course2md config show
+# 查看当前设置：course2mdke config show / View settings: course2mdke config show
 
 [defaults]
 # 输出根目录，按平台/标题/ID 分类 / Output root, organized by platform/title/ID
@@ -206,7 +206,7 @@ const TEMPLATE: &str = r#"# course2md 配置 / Configuration
 # gpu/cpu: 需要 llama-server 和约 2.4GB 模型 / requires llama-server and ~2.4GB model
 # npu: Intel NPU，需要 OpenVINO / Intel NPU, requires OpenVINO
 # api: 云端识别，需要 API 密钥 / cloud transcription, requires an API key
-# 留空自动选择后端；course2md doctor 查看可用性 / Leave unset for automatic selection; check with course2md doctor
+# 留空自动选择后端；course2mdke doctor 查看可用性 / Leave unset for automatic selection; check with course2mdke doctor
 #provider = "gpu"
 # 云端以 HTTP 400/422 明确拒绝音频时，改用指定本机后端；其他错误不自动重发
 #asr_fallback_provider = "cpu"
@@ -247,7 +247,7 @@ const TEMPLATE: &str = r#"# course2md 配置 / Configuration
 #model = "fun-asr-flash-2026-06-15"
 
 [llm]
-# 可选 AI 润色；运行 course2md llm setup 配置 / Optional AI proofreading; configure with course2md llm setup
+# 可选 AI 润色；运行 course2mdke llm setup 配置 / Optional AI proofreading; configure with course2mdke llm setup
 enabled = false
 #base_url = "https://api.deepseek.com/v1"
 #api_key = ""

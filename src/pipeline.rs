@@ -982,7 +982,7 @@ async fn run_prepared(
         );
         if !cfg.llm.needs_service() && !cfg.llm.disable_hint {
             eprintln!(
-                "提示：可运行 course2md llm setup 开启 AI 润色与总结；--no-llm-hint 可关闭此提示。 / Tip: run course2md llm setup to enable AI proofreading and summaries; use --no-llm-hint to hide this tip."
+                "提示：可运行 course2mdke llm setup 开启 AI 润色与总结；--no-llm-hint 可关闭此提示。 / Tip: run course2mdke llm setup to enable AI proofreading and summaries; use --no-llm-hint to hide this tip."
             );
         }
     }

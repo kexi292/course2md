@@ -16,10 +16,10 @@ from pathlib import Path
 def bundle(root, label, window_size):
     """Package already-built native binaries; isolate configuration and synthetic sources."""
     project = Path(__file__).resolve().parents[2]
-    app = root / f"course2md Validation {label}.app"
+    app = root / f"course2mdke Validation {label}.app"
     binaries = app / "Contents/MacOS"
     binaries.mkdir(parents=True, exist_ok=True)
-    for source in [project / "target/debug/course2md", project / "desktop/target/debug/course2md-desktop", project / "target/debug/mlx.metallib"]:
+    for source in [project / "target/debug/course2mdke", project / "desktop/target/debug/course2mdke-desktop", project / "target/debug/mlx.metallib"]:
         if source.is_file():
             shutil.copy2(source, binaries / source.name)
         elif source.suffix != ".metallib":
@@ -41,15 +41,15 @@ def bundle(root, label, window_size):
         (root / directory).mkdir(exist_ok=True)
     resources = app / "Contents/Resources"
     resources.mkdir(exist_ok=True)
-    shutil.copy2(project / "desktop/assets/icon.icns", resources / "course2md.icns")
+    shutil.copy2(project / "desktop/assets/icon.icns", resources / "course2mdke.icns")
     with (app / "Contents/Info.plist").open("wb") as stream:
         plistlib.dump({
-            "CFBundleExecutable": "course2md-desktop", "CFBundleIdentifier": "dev.course2md.ux-validation." + label,
-            "CFBundleName": "course2md Validation " + label, "CFBundlePackageType": "APPL",
-            "CFBundleVersion": "1", "CFBundleIconFile": "course2md.icns",
+            "CFBundleExecutable": "course2mdke-desktop", "CFBundleIdentifier": "dev.course2mdke.ux-validation." + label,
+            "CFBundleName": "course2mdke Validation " + label, "CFBundlePackageType": "APPL",
+            "CFBundleVersion": "1", "CFBundleIconFile": "course2mdke.icns",
             "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",
             "LSEnvironment": {
-                "XDG_CONFIG_HOME": str(root / "config"), "COURSE2MD_BIN": str(binaries / "course2md"),
+                "XDG_CONFIG_HOME": str(root / "config"), "COURSE2MD_BIN": str(binaries / "course2mdke"),
                 "XDG_CACHE_HOME": str(root / "cache"),
                 "COURSE2MD_UX_FIXTURE_ROOT": str(root), "DYLD_LIBRARY_PATH": "/usr/lib/swift",
                 "QWEN3_CACHE_DIR": str(root / "model-cache/apple"),
@@ -92,7 +92,7 @@ def serve(root, port):
             pass
 
         def do_GET(self):
-            self.answer(200, {"fixture": "course2md UX verification", "synthetic": True})
+            self.answer(200, {"fixture": "course2mdke UX verification", "synthetic": True})
 
         def answer(self, status, data):
             body = json.dumps(data, ensure_ascii=False).encode()
@@ -173,7 +173,7 @@ def serve(root, port):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["prepare", "serve", "bundle"])
-    parser.add_argument("--root", type=Path, default=Path("/tmp/course2md-ux-validation"))
+    parser.add_argument("--root", type=Path, default=Path("/tmp/course2mdke-ux-validation"))
     parser.add_argument("--port", type=int, default=8769)
     parser.add_argument("--label", default="v2", help="Unique test bundle label to avoid cached launch environments")
     parser.add_argument("--window", default="1140x820", help="Initial native window dimensions for debug validation builds")

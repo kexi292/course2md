@@ -38,7 +38,7 @@ impl Desktop {
                                     .min_w_0()
                                     .gap_1()
                                     .child(
-                                        accessible_text("about-name", "course2md")
+                                        accessible_text("about-name", "course2mdke")
                                             .role(Role::Heading)
                                             .text_size(TEXT_DISPLAY)
                                             .font_weight(FontWeight::SEMIBOLD),
@@ -62,7 +62,7 @@ impl Desktop {
                                             .icon(icons::external_link())
                                             .label("项目主页")
                                             .on_click(|_, _, cx| {
-                                                cx.open_url("https://github.com/mizorewww/course2md");
+                                                cx.open_url("https://github.com/kexi292/course2md");
                                             }),
                                     )
                                     .child(
@@ -70,7 +70,7 @@ impl Desktop {
                                             .icon(icons::edit())
                                             .label("发送反馈")
                                             .on_click(|_, _, cx| {
-                                                cx.open_url("https://github.com/mizorewww/course2md/issues");
+                                                cx.open_url("https://github.com/kexi292/course2md/issues");
                                             }),
                                     ),
                             ),
@@ -87,10 +87,10 @@ impl Desktop {
                             .child(
                                 quiet("about-license")
                                     .icon(icons::external_link())
-                                    .label("course2md · MIT")
+                                    .label("course2mdke · MIT")
                                     .on_click(|_, _, cx| {
                                         cx.open_url(
-                                            "https://github.com/mizorewww/course2md/blob/main/LICENSE",
+                                            "https://github.com/kexi292/course2md/blob/main/LICENSE",
                                         );
                                     }),
                             )

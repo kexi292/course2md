@@ -21,14 +21,14 @@ const COOKIE_NAMES: &[&str] = &[
 ];
 type Cookies = BTreeMap<String, String>;
 
-pub const BILIBILI_SETUP_TIP: &str = "使用 Bilibili 视频时，推荐先运行 course2md --login bilibili 扫码登录，可下载账号权限范围内更高清晰度的视频。 / For Bilibili videos, run course2md --login bilibili first to scan a QR code; downloads can then use higher resolutions available to your account.";
+pub const BILIBILI_SETUP_TIP: &str = "使用 Bilibili 视频时，推荐先运行 course2mdke --login bilibili 扫码登录，可下载账号权限范围内更高清晰度的视频。 / For Bilibili videos, run course2mdke --login bilibili first to scan a QR code; downloads can then use higher resolutions available to your account.";
 
 /// Keep the original failure visible; login is a suggested next step, not a diagnosis.
 pub fn with_bilibili_login_tip(url: &str, error: anyhow::Error) -> anyhow::Error {
     let message = format!("{error:#}");
     if is_bilibili_url(url) && !message.contains("--login bilibili") {
         anyhow::anyhow!(
-            "{message}\n提示：可运行 course2md --login bilibili 扫码登录后重试；已登录时可重新登录。 / Hint: run course2md --login bilibili and scan the QR code to retry; if already logged in, log in again."
+            "{message}\n提示：可运行 course2mdke --login bilibili 扫码登录后重试；已登录时可重新登录。 / Hint: run course2mdke --login bilibili and scan the QR code to retry; if already logged in, log in again."
         )
     } else {
         error
@@ -72,7 +72,7 @@ fn configure_with_path(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
             return Err(e)
-                .context("无法读取 Bilibili 登录状态，请重新运行 course2md --login bilibili / Cannot read Bilibili login state; run course2md --login bilibili again");
+                .context("无法读取 Bilibili 登录状态，请重新运行 course2mdke --login bilibili / Cannot read Bilibili login state; run course2mdke --login bilibili again");
         }
     };
     let mut file = tempfile::NamedTempFile::new()?;
@@ -267,7 +267,7 @@ fn finish_with(
     }
     ensure!(
         complete(cookies),
-        "登录响应缺少凭据，请重新运行 course2md --login bilibili / Login response is missing credentials; run course2md --login bilibili again"
+        "登录响应缺少凭据，请重新运行 course2mdke --login bilibili / Login response is missing credentials; run course2mdke --login bilibili again"
     );
     let profile = data(fetch(
         "https://api.bilibili.com/x/web-interface/nav",
@@ -497,7 +497,7 @@ pub fn login_bilibili() -> Result<()> {
                 }
             }
             QrPoll::Expired => bail!(
-                "二维码已过期，请重新运行 course2md --login bilibili / QR code expired; run course2md --login bilibili again"
+                "二维码已过期，请重新运行 course2mdke --login bilibili / QR code expired; run course2mdke --login bilibili again"
             ),
             QrPoll::Authenticated(login) => {
                 login.save()?;

@@ -18,7 +18,7 @@ def build_install_dmg(bundle, destination):
     payload_bytes += background.stat().st_size
     image_mib = (payload_bytes + 1024 * 1024 - 1) // (1024 * 1024) + 64
     print(f"Creating {image_mib} MiB install image for {payload_bytes} bytes of files", flush=True)
-    dmgbuild.build_dmg(str(destination), "course2md", settings={
+    dmgbuild.build_dmg(str(destination), "course2mdke", settings={
         "format": "UDZO",
         "filesystem": "HFS+",
         "size": f"{image_mib}m",
@@ -50,7 +50,7 @@ def build_install_dmg(bundle, destination):
 def verify_install_dmg(image, app_name):
     from ds_store import DSStore
 
-    with tempfile.TemporaryDirectory(prefix="course2md-dmg-check-") as directory:
+    with tempfile.TemporaryDirectory(prefix="course2mdke-dmg-check-") as directory:
         mount = Path(directory) / "volume"
         mount.mkdir()
         subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen",
@@ -69,7 +69,7 @@ def verify_install_dmg(image, app_name):
                 if store["."]["icvp"]["backgroundType"] != 2:
                     raise ValueError("Finder background image is not configured")
             resources = mount / app_name / "Contents/Resources"
-            if (resources / "course2md.icns").read_bytes() != (ASSETS / "icon.icns").read_bytes():
+            if (resources / "course2mdke.icns").read_bytes() != (ASSETS / "icon.icns").read_bytes():
                 raise ValueError("Packaged app has a stale icon")
             for name in ("LICENSE", "LICENSE-material-icons", "sources.lock.json"):
                 if not (resources / name).is_file():
