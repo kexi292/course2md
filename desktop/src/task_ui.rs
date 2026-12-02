@@ -1847,7 +1847,12 @@ impl Desktop {
     }
 
     pub fn start_next_task(&mut self, cx: &mut Context<Self>) {
-        if self.job.is_some() || self.closing || self.storage_ui.busy || self.start_pending {
+        if self.job.is_some()
+            || self.closing
+            || self.storage_ui.busy
+            || self.start_pending
+            || self.queue_held
+        {
             return;
         }
         let Some(task) = self
@@ -2007,6 +2012,9 @@ impl Desktop {
                 self.preferences.defaults_config().defaults,
             )
         });
+        if intent == Intent::Run {
+            self.queue_held = false;
+        }
         let Some(workspace) = &mut self.workspace else {
             return;
         };
@@ -2577,6 +2585,16 @@ impl Desktop {
         });
         match result {
             Ok(task) => {
+                if task
+                    .error
+                    .as_deref()
+                    .is_some_and(course2md::auth::is_youtube_bot_check)
+                {
+                    self.queue_held = true;
+                    self.message = Some(
+                        "YouTube 要求确认不是机器人，队列已暂停。请在 Chrome 中登录 YouTube，稍后在失败的任务上选择“继续任务”，队列会随之恢复。".into(),
+                    );
+                }
                 if self.reader_viewer_open() {
                     crate::import_ui::ConversionFollow::interrupt_for_reader_viewer(
                         &mut self.following_conversion,
