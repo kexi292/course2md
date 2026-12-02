@@ -218,8 +218,9 @@ pub struct PipelineConfig {
     pub formats: Vec<OutputFormat>,
     pub model_dir: PathBuf,
     pub keep_video: bool,
-    /// 仅文字稿：跳过视频下载和截图，在线来源无字幕时只下载音频
-    #[serde(default)]
+    /// 仅文字稿：跳过视频下载和截图，在线来源无字幕时只下载音频。
+    /// 关闭时不序列化：任务身份由配置序列化得出，旧任务的已保存进度必须仍能匹配。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub text_only: bool,
     pub no_download: bool,
     /// 断点续跑：跳过输出目录中已完成的 ASR chunk
@@ -730,6 +731,17 @@ mod tests {
             "https://www.bilibili.com/video/BV1pb8o6yE8f"
         ));
         assert!(looks_like_source("https://youtu.be/dQw4w9WgXcQ"));
+    }
+
+    #[test]
+    fn text_only_off_keeps_the_serialized_identity_of_existing_tasks() {
+        let mut cfg = valid_cfg();
+        let off = serde_json::to_value(&cfg).unwrap();
+        assert!(off.get("text_only").is_none());
+        cfg.text_only = true;
+        let on = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(on["text_only"], true);
+        assert!(!serde_json::from_value::<PipelineConfig>(off).unwrap().text_only);
     }
 
     #[test]

@@ -312,7 +312,9 @@ pub fn bind_work_dir(work_dir: &Path, binding: &serde_json::Value) -> Result<()>
         let old: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)
             .context("任务进度身份损坏，原文件已保留 / Task identity is damaged")?;
         anyhow::ensure!(
-            old == *binding || added_cloud_asr_fallback_is_compatible(&old, binding),
+            old == *binding
+                || added_cloud_asr_fallback_is_compatible(&old, binding)
+                || added_text_only_is_compatible(&old, binding),
             "任务来源或参数与已保存进度不一致，原进度已保留 / Task inputs changed; create a new task instead of reusing this work directory"
         );
     } else {
@@ -323,6 +325,27 @@ pub fn bind_work_dir(work_dir: &Path, binding: &serde_json::Value) -> Result<()>
         crate::checkpoint::atomic_write(&path, &serde_json::to_vec_pretty(binding)?)?;
     }
     Ok(())
+}
+
+/// Text only skips the video download and screenshots; every saved artifact it
+/// reuses (verified media, subtitles, speech checkpoints) is keyed independently.
+fn added_text_only_is_compatible(old: &serde_json::Value, new: &serde_json::Value) -> bool {
+    if old.pointer("/config/text_only").is_some()
+        || new.pointer("/config/text_only") != Some(&serde_json::Value::Bool(true))
+    {
+        return false;
+    }
+    let mut upgraded = new.clone();
+    match upgraded
+        .get_mut("config")
+        .and_then(|value| value.as_object_mut())
+    {
+        Some(config) => {
+            config.remove("text_only");
+        }
+        None => return false,
+    }
+    upgraded == *old
 }
 
 fn added_cloud_asr_fallback_is_compatible(
@@ -478,6 +501,24 @@ mod tests {
             std::fs::read_to_string(dir.path().join("asr.jsonl")).unwrap(),
             "saved result"
         );
+    }
+
+    #[test]
+    fn an_existing_task_can_switch_to_text_only_but_not_back_or_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg =
+            crate::options::resolve("video.mp4".into(), &Default::default(), &Default::default())
+                .unwrap();
+        let legacy = serde_json::json!({"title":"same", "config": cfg});
+        bind_work_dir(dir.path(), &legacy).unwrap();
+
+        cfg.text_only = true;
+        let text_only = serde_json::json!({"title":"same", "config": cfg});
+        bind_work_dir(dir.path(), &text_only).unwrap();
+        bind_work_dir(dir.path(), &legacy).unwrap();
+        let other = serde_json::json!({"title":"other", "config": cfg});
+        assert!(bind_work_dir(dir.path(), &other).is_err());
+        assert!(!added_text_only_is_compatible(&text_only, &legacy));
     }
 
     #[test]
