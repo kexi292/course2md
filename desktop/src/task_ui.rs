@@ -75,6 +75,20 @@ fn task_group(task: &TaskRecord) -> TaskGroup {
     }
 }
 
+/// Tasks whose card offers “继续任务”: paused or failed, still current, and not
+/// waiting for a decision about a possibly completed external request.
+fn resumable_task_ids(tasks: &[TaskRecord]) -> Vec<String> {
+    tasks
+        .iter()
+        .filter(|task| {
+            task.handled_by.is_none()
+                && matches!(task.state, TaskState::Paused | TaskState::NeedsAttention)
+                && !task.blocked.iter().any(|b| b.reason == "uncertain")
+        })
+        .map(|task| task.id.clone())
+        .collect()
+}
+
 pub(super) fn actionable_task_count(tasks: &[TaskRecord]) -> usize {
     tasks
         .iter()
@@ -2060,6 +2074,18 @@ impl Desktop {
         cx.notify();
     }
 
+    /// Resume every task that offers “继续任务”, in queue order; tasks still run one at a time.
+    pub fn resume_all_tasks(&mut self, cx: &mut Context<Self>) {
+        let ids = self
+            .workspace
+            .as_ref()
+            .map(|workspace| resumable_task_ids(&workspace.state.tasks))
+            .unwrap_or_default();
+        for id in ids {
+            self.set_task_intent(id, Intent::Run, cx);
+        }
+    }
+
     pub fn select_task(&mut self, id: &str, cx: &mut Context<Self>) {
         let previous = self
             .workspace
@@ -2753,7 +2779,8 @@ impl Desktop {
                 .filter(|task| task.handled_by.is_none())
                 .count();
             let pending = actionable_task_count(&tasks);
-            self.queue_page_header(current_count, pending)
+            let resumable = resumable_task_ids(&tasks).len();
+            self.queue_page_header(current_count, pending, resumable, cx)
         });
         let focus: Rc<Vec<FocusHandle>> = Rc::new(self.queue_focus.clone());
         let state = self.queue_list.clone();
@@ -2787,7 +2814,13 @@ impl Desktop {
             .into_any_element()
     }
 
-    fn queue_page_header(&self, current_count: usize, pending: usize) -> Div {
+    fn queue_page_header(
+        &self,
+        current_count: usize,
+        pending: usize,
+        resumable: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
         h_flex()
             .w_full()
             .min_w_0()
@@ -2811,6 +2844,14 @@ impl Desktop {
                 .text_sm()
                 .text_color(color(MUTED)),
             )
+            .when(resumable > 1, |header| {
+                header.child(div().flex_1()).child(
+                    control("resume-all-tasks")
+                        .icon(icons::play_arrow())
+                        .label(format!("全部继续（{resumable}）"))
+                        .on_click(cx.listener(|this, _, _, cx| this.resume_all_tasks(cx))),
+                )
+            })
     }
 
     /// One row of the virtualized queue: every row keeps the spacing the old
@@ -3194,10 +3235,7 @@ impl Desktop {
                             })),
                     );
             }
-            if task.handled_by.is_none()
-                && matches!(task.state, TaskState::Paused | TaskState::NeedsAttention)
-                && uncertain.is_empty()
-            {
+            if resumable_task_ids(std::slice::from_ref(task)).len() == 1 {
                 actions = actions.child(
                     control(SharedString::from(format!("resume-{id}")))
                         .icon(icons::play_arrow())
@@ -5148,8 +5186,29 @@ mod tests {
         assert_eq!(super::task_group(&task), super::TaskGroup::Attention);
         assert_eq!(super::task_group(&history), super::TaskGroup::History);
         assert_eq!(
-            super::actionable_task_count(&[task, completed, history, running]),
+            super::actionable_task_count(&[
+                task.clone(),
+                completed.clone(),
+                history.clone(),
+                running.clone()
+            ]),
             2
+        );
+        let mut uncertain = task.clone();
+        uncertain.id = "uncertain".into();
+        uncertain.blocked.push(crate::workspace::BlockedRequest {
+            reason: "uncertain".into(),
+            request_id: None,
+            purpose: None,
+            description: String::new(),
+            message: String::new(),
+        });
+        let mut paused = task.clone();
+        paused.id = "paused".into();
+        paused.state = TaskState::Paused;
+        assert_eq!(
+            super::resumable_task_ids(&[task, completed, history, running, uncertain, paused]),
+            vec!["paused".to_string()]
         );
     }
 }
