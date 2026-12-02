@@ -1,4 +1,6 @@
-# course2md
+# course2mdke
+
+> **course2mdke** is a fork of [course2md](https://github.com/mizorewww/course2md) by mizorewww. It adds whole-channel YouTube batches: paste a channel URL, pick videos, and each transcript is filed into a folder named after the channel. The installers and package names below still refer to upstream course2md; to install this fork, build from source with `just install` (macOS), which installs `/Applications/course2mdke.app`. The CLI command is `course2mdke`.
 
 Turn **YouTube, Bilibili, or local videos** into illustrated Markdown / HTML notes. Add a video in the desktop app, generate notes, then organize and read them in your course library.
 
