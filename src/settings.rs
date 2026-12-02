@@ -95,6 +95,16 @@ pub struct DesktopSettings {
     pub reduce_motion: bool,
 }
 
+/// YouTube 访问设置：只作用于 YouTube 链接，Bilibili 等其他来源不受影响。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct YoutubeSettings {
+    /// 读取该浏览器的 YouTube 登录状态（yt-dlp --cookies-from-browser），如 "chrome"
+    pub cookies_from_browser: Option<String>,
+    /// yt-dlp 代理（--proxy），如 "http://127.0.0.1:7897"
+    pub proxy: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ConfigFile {
@@ -103,6 +113,7 @@ pub struct ConfigFile {
     pub llm: crate::llm::LlmSettings,
     pub translation: crate::llm::TranslationSettings,
     pub asr_api: AsrApi,
+    pub youtube: YoutubeSettings,
 }
 
 pub fn config_path() -> PathBuf {
@@ -230,6 +241,12 @@ const TEMPLATE: &str = r#"# course2mdke 配置 / Configuration
 #keep_video = false
 # 从语音检查点恢复 / Resume from speech checkpoints
 #resume = DEFAULT_RESUME
+
+[youtube]
+# 使用浏览器中的 YouTube 登录状态，避免“确认你不是机器人” / Use the browser's YouTube login to avoid bot checks
+#cookies_from_browser = "chrome"
+# 访问 YouTube 使用的代理 / Proxy for YouTube requests
+#proxy = "http://127.0.0.1:7897"
 
 [asr_api]
 # 语音服务协议 / Speech service protocol

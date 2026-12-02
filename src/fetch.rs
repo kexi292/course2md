@@ -39,6 +39,7 @@ fn is_deterministic_download_error(error_text: &str) -> bool {
     ]
     .iter()
     .any(|needle| lower.contains(needle))
+        || crate::auth::is_youtube_bot_check(error_text)
 }
 
 /// yt-dlp 命令收尾：`--` 分隔符保证 URL 不被当作选项解析。
@@ -916,7 +917,9 @@ pub async fn download(url: &str, dest: &Path, max_height: u32, verbose: bool) ->
         }
         let outcome = tokio::select! {
             status = run_download(ytdlp_url(&mut cmd, url)) => {
-                status.map_err(|e| crate::auth::with_bilibili_login_tip(url, e))
+                status.map_err(|e| crate::auth::with_youtube_login_tip(
+                    crate::auth::with_bilibili_login_tip(url, e),
+                ))
             }
             // 取消/暂停：drop run_download 分支即 kill_on_drop 终止当前 yt-dlp
             e = watch_control() => return Err(e),
@@ -1128,6 +1131,7 @@ mod tests {
             "HTTP Error 403: Forbidden",
             "ERROR: Unsupported URL: https://example.com/x",
             "ERROR: Private video. Use --cookies for authentication",
+            "ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser",
         ] {
             assert!(is_deterministic_download_error(text), "{text}");
         }
@@ -1167,7 +1171,11 @@ mod tests {
         let titles: Vec<_> = candidates.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(titles, ["A", "C"]);
         assert_eq!(unavailable_entries, 1);
-        assert!(candidates.iter().all(|candidate| candidate.identity.is_some()));
+        assert!(
+            candidates
+                .iter()
+                .all(|candidate| candidate.identity.is_some())
+        );
     }
 
     #[test]
