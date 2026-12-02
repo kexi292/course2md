@@ -1529,6 +1529,21 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(list)
+                    .when(batch && any_batchable && self.source_collection_name.is_some(), |view| {
+                        view.child(crate::settings_ui::preference(
+                            Some(icons::schedule()),
+                            "订阅这个频道",
+                            "应用打开时每天检查一次，新视频自动加入队列；现有视频都视为已处理",
+                            coral_switch(
+                                Switch::new("subscribe-collection")
+                                    .checked(self.subscribe_collection)
+                                    .on_click(cx.listener(|this, value, _, cx| {
+                                        this.subscribe_collection = *value;
+                                        cx.notify();
+                                    })),
+                            ),
+                        ))
+                    })
                     .when(batch && any_batchable, |view| {
                         view.child(
                             h_flex()
@@ -1581,11 +1596,13 @@ impl Desktop {
                                         .icon(icons::arrow_forward())
                                         .label(if selected_count > 0 {
                                             format!("整理选中的 {selected_count} 个视频")
+                                        } else if self.subscribe_collection {
+                                            "只订阅，不加入现有视频".to_owned()
                                         } else {
                                             "整理选中的视频".to_owned()
                                         })
-                                        // 空选择即不可执行：与开始转换同一纪律
-                                        .disabled(selected_count == 0)
+                                        // 空选择即不可执行，除非只是订阅
+                                        .disabled(selected_count == 0 && !self.subscribe_collection)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.enqueue_selected_candidates(window, cx)
                                         })),

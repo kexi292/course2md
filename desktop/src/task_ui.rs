@@ -1001,6 +1001,7 @@ impl Desktop {
         self.source_collection_title = None;
         self.source_collection_name = None;
         self.selected_candidates.clear();
+        self.subscribe_collection = false;
         self.source_candidate_covers.clear();
         self.subtitle_error = draft.source.as_ref().and_then(|source| {
             source
@@ -1269,9 +1270,19 @@ impl Desktop {
         title: String,
         folder: Option<u64>,
     ) -> Result<TaskPlan> {
-        let mut draft = self.workspace.as_ref()
+        let draft = self.workspace.as_ref()
             .and_then(|workspace| workspace.state.draft())
             .context("当前输入尚未准备好")?.clone();
+        self.build_candidate_plan(draft, candidate, title, folder)
+    }
+
+    pub(super) fn build_candidate_plan(
+        &self,
+        mut draft: workspace::Draft,
+        candidate: &source::SourceCandidate,
+        title: String,
+        folder: Option<u64>,
+    ) -> Result<TaskPlan> {
         draft.title = title.clone();
         draft.folder = draft.folder.or(folder);
         draft.input = candidate.input.clone();
@@ -1333,6 +1344,134 @@ impl Desktop {
         Ok(folder)
     }
 
+    /// Read one due subscription's listing off the UI thread. Only one check runs at a
+    /// time, and none while the queue is held for a YouTube bot check.
+    pub fn check_due_subscription(&mut self, cx: &mut Context<Self>) {
+        self.check_subscription(None, cx);
+    }
+
+    pub fn check_subscription_now(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.check_subscription(Some(id), cx);
+        cx.notify();
+    }
+
+    /// `requested` checks that subscription now; otherwise the first due one is checked.
+    fn check_subscription(&mut self, requested: Option<&str>, cx: &mut Context<Self>) {
+        if self.subscription_check.is_some() || self.queue_held || self.closing {
+            return;
+        }
+        let now = workspace::now();
+        let Some(subscription) = self
+            .workspace
+            .as_ref()
+            .and_then(|w| {
+                w.state.subscriptions.iter().find(|sub| match requested {
+                    Some(id) => sub.id == id,
+                    None => sub.due(now),
+                })
+            })
+            .cloned()
+        else {
+            return;
+        };
+        self.subscription_check = Some(subscription.id.clone());
+        let input = subscription.input.clone();
+        let listing = crate::spawn_blocking_io(move || {
+            source::probe(input, true, Arc::new(std::sync::atomic::AtomicBool::new(false)))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = listing
+                .recv()
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("频道检查线程意外结束")));
+            let _ = this.update(cx, |this, cx| {
+                this.subscription_check = None;
+                this.finish_subscription_check(&subscription.id, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn remove_subscription(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        if let Err(error) = workspace.transaction(|state| {
+            state.subscriptions.retain(|sub| sub.id != id);
+            Ok(())
+        }) {
+            self.workspace_error = Some(format!("订阅尚未取消：{error:#}"));
+        }
+        cx.notify();
+    }
+
+    fn finish_subscription_check(
+        &mut self,
+        id: &str,
+        listing: Result<source::SourceProbe>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(subscription) = self
+            .workspace
+            .as_ref()
+            .and_then(|w| w.state.subscriptions.iter().find(|sub| sub.id == id))
+            .cloned()
+        else {
+            return; // Unsubscribed while the listing was being read.
+        };
+        let candidates = match listing {
+            Ok(source::SourceProbe::Collection { candidates, .. }) => Ok(candidates),
+            Ok(_) => Err("这个链接已不是频道或合集".to_owned()),
+            Err(error) => Err(format!("{error:#}")),
+        };
+        let mut plans = Vec::new();
+        let mut planned = std::collections::BTreeSet::new();
+        let outcome = candidates.and_then(|candidates| {
+            let mut draft = workspace::Draft::new(true, subscription.library_id.clone(), subscription.options.clone());
+            draft.input = subscription.input.clone();
+            draft.folder = subscription.folder;
+            for (index, candidate) in subscription.new_candidates(&candidates).iter().enumerate() {
+                let title = batch_note_title(candidate, Some(&subscription.name), index);
+                let plan = self
+                    .build_candidate_plan(draft.clone(), candidate, title, subscription.folder)
+                    .map_err(|error| format!("新视频尚未加入队列：{error:#}"))?;
+                planned.extend(course2md::fetch::candidate_identity(candidate));
+                plans.push(plan);
+            }
+            Ok(())
+        });
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let added = plans.len();
+        let result = workspace.transaction(|state| {
+            for plan in plans {
+                state.enqueue(plan, None)?;
+            }
+            if let Some(sub) = state.subscriptions.iter_mut().find(|sub| sub.id == id) {
+                sub.last_checked = Some(workspace::now());
+                match &outcome {
+                    Ok(()) => {
+                        sub.seen.extend(planned);
+                        sub.last_added = added;
+                        sub.last_error = None;
+                    }
+                    Err(error) => sub.last_error = Some(error.clone()),
+                }
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) if outcome.is_ok() && added > 0 => {
+                self.message = Some(format!("「{}」有 {added} 个新视频，已加入队列", subscription.name));
+                self.start_next_task(cx);
+            }
+            Ok(()) => {}
+            Err(error) => self.workspace_error = Some(format!("订阅检查结果尚未保存：{error:#}")),
+        }
+        cx.notify();
+    }
+
     // Validate every plan before the transaction so a failed item keeps the selection intact.
     pub fn enqueue_selected_candidates(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.online || self.preview_cancel.is_some() || !self.save_current_draft(cx) {
@@ -1345,7 +1484,7 @@ impl Desktop {
             .filter(|(_, candidate)| self.selected_candidates.contains(&candidate.input))
             .map(|(index, candidate)| (index, candidate.clone()))
             .collect();
-        if selected.is_empty() {
+        if selected.is_empty() && !self.subscribe_collection {
             return;
         }
         self.message = None;
@@ -1361,6 +1500,19 @@ impl Desktop {
             },
             None => None,
         };
+        // Subscribing records every listed video, selected or not, as already handled.
+        let subscription = self
+            .subscribe_collection
+            .then(|| self.workspace.as_ref().and_then(|w| w.state.draft()).cloned())
+            .flatten()
+            .map(|draft| {
+                crate::subscriptions::Subscription::new(
+                    &draft,
+                    collection_folder_name(collection.as_deref().unwrap_or_default()),
+                    draft.folder.or(folder),
+                    crate::subscriptions::identities(&self.source_candidates),
+                )
+            });
         let mut plans = Vec::new();
         let mut skipped = 0usize;
         for (index, candidate) in selected {
@@ -1378,7 +1530,7 @@ impl Desktop {
                 }
             }
         }
-        if plans.is_empty() {
+        if plans.is_empty() && subscription.is_none() {
             self.message = Some(if skipped > 0 {
                 "选中的视频还无法确认身份，请单独打开后转换".into()
             } else {
@@ -1391,6 +1543,7 @@ impl Desktop {
         let Some(workspace) = &mut self.workspace else {
             return;
         };
+        let subscribed = subscription.as_ref().map(|sub| sub.name.clone());
         let result = workspace.transaction(|state| {
             let mut first_id = None;
             let mut duplicates = 0usize;
@@ -1401,11 +1554,17 @@ impl Desktop {
                     duplicates += 1;
                 }
             }
+            if let Some(subscription) = subscription {
+                // Re-subscribing the same link refreshes it instead of adding a second check.
+                state.subscriptions.retain(|sub| sub.input != subscription.input);
+                state.subscriptions.push(subscription);
+            }
             Ok((first_id, duplicates))
         });
         match result {
             Ok((first_id, duplicates)) => {
                 self.selected_candidates.clear();
+                self.subscribe_collection = false;
                 let created = total - duplicates;
                 let mut parts = Vec::new();
                 if created > 0 {
@@ -1416,6 +1575,9 @@ impl Desktop {
                 }
                 if skipped > 0 {
                     parts.push(format!("{skipped} 个暂时无法确认身份，已跳过"));
+                }
+                if let Some(name) = subscribed {
+                    parts.push(format!("已订阅「{name}」，每天检查一次新视频"));
                 }
                 self.message = Some(parts.join("；"));
                 if let Some(id) = first_id {

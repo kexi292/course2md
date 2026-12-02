@@ -32,6 +32,7 @@ mod settings_ui;
 mod source;
 mod storage;
 mod storage_ui;
+mod subscriptions;
 mod task_ui;
 // Token items ship ahead of the page milestones that adopt them (M3+); the
 // module-wide allowance keeps staged tokens from tripping the zero-warning bar.
@@ -304,6 +305,10 @@ struct Desktop {
     source_preview: Option<source::Source>,
     source_candidates: Vec<source::SourceCandidate>,
     selected_candidates: std::collections::BTreeSet<String>,
+    /// Subscribe the listed channel while queuing its selected videos.
+    subscribe_collection: bool,
+    /// A followed channel's listing is being read in the background.
+    subscription_check: Option<String>,
     source_collection_name: Option<String>,
     source_candidate_covers: HashMap<String, PathBuf>,
     source_covers_cancel: Option<Arc<AtomicBool>>,
@@ -703,6 +708,8 @@ impl Desktop {
             source_preview: None,
             source_candidates: Vec::new(),
             selected_candidates: Default::default(),
+            subscribe_collection: false,
+            subscription_check: None,
             source_collection_name: None,
             source_candidate_covers: HashMap::new(),
             source_covers_cancel: None,
@@ -1255,6 +1262,7 @@ impl Desktop {
             }
         } else {
             self.start_next_task(cx);
+            self.check_due_subscription(cx);
         }
         let ticking = save || immediate || self.job.is_some() || self.event_repaint_pending;
         // 模型下载与任务同一合帧节奏（此前 1s，设置页进度条明显滞后）

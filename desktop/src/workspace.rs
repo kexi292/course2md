@@ -463,6 +463,8 @@ pub struct State {
     pub reader_sources: BTreeMap<String, PathBuf>,
     pub collapsed: BTreeSet<String>,
     pub storage_backups: Vec<crate::storage::BackupRecord>,
+    #[serde(default)]
+    pub subscriptions: Vec<crate::subscriptions::Subscription>,
 }
 
 impl State {
@@ -486,6 +488,7 @@ impl State {
             reader_sources: BTreeMap::new(),
             collapsed: BTreeSet::new(),
             storage_backups: Vec::new(),
+            subscriptions: Vec::new(),
         }
     }
 
