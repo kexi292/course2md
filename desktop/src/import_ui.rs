@@ -2703,6 +2703,26 @@ impl Desktop {
                     .min_w_0(),
                 ),
             );
+            view = view.child(
+                h_flex().gap_3().items_start().line_height(rems(1.5)).child(
+                    crate::settings_ui::preference(
+                        Some(icons::article()),
+                        "仅文字稿",
+                        "不下载视频、不截图；有字幕只取字幕，否则只下载音频",
+                        coral_switch(
+                            Switch::new("import-text-only")
+                                .checked(self.task_options.text_only)
+                                .on_click(cx.listener(|this, value, _, cx| {
+                                    this.task_options.text_only = *value;
+                                    this.save_current_draft(cx);
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                    .flex_1()
+                    .min_w_0(),
+                ),
+            );
         }
         view
     }

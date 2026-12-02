@@ -798,6 +798,10 @@ fn update_input_form(
             draft.options.keep_video != options.keep_video,
             Override::KeepVideo,
         ),
+        (
+            draft.options.text_only != options.text_only,
+            Override::TextOnly,
+        ),
         (draft.options.formats != options.formats, Override::Formats),
     ] {
         if changed {
@@ -4191,6 +4195,7 @@ impl ConversionOptions {
             _ => TranscriptSource::Auto,
         });
         config.defaults.keep_video = Some(self.keep_video);
+        config.defaults.text_only = Some(self.text_only);
         config.defaults.resume = Some(true);
         config.defaults.formats = Some(
             [OutputFormat::Md, OutputFormat::Html, OutputFormat::Json]

@@ -1446,6 +1446,20 @@ impl Desktop {
                                     this.commit_generation(next, cx);
                                 })),
                         ),
+                    )
+                    .child(
+                        self.setting_preference(
+                            icons::article(),
+                            "仅文字稿",
+                            "不下载视频、不截图。有字幕时只取字幕，否则只下载音频识别，可节省大部分流量。",
+                            Switch::new("default-text-only")
+                                .checked(value.options.text_only.unwrap_or(false))
+                                .on_click(cx.listener(|this, enabled, _, cx| {
+                                    let mut next = this.generation_edit_base();
+                                    next.options.text_only = Some(*enabled);
+                                    this.commit_generation(next, cx);
+                                })),
+                        ),
                     ),
             )
             .into_any_element()

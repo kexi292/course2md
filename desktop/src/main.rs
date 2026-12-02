@@ -207,6 +207,9 @@ struct ConversionOptions {
     #[serde(default)]
     vision: bool,
     keep_video: bool,
+    /// Transcript only: no video download and no screenshots.
+    #[serde(default)]
+    text_only: bool,
     resume: bool,
     formats: [bool; 3],
 }
@@ -230,6 +233,7 @@ impl ConversionOptions {
         };
         let llm = config.llm.enabled;
         let keep_video = config.defaults.keep_video.unwrap_or(false);
+        let text_only = config.defaults.text_only.unwrap_or(false);
         let resume = true;
         let formats = config
             .defaults
@@ -251,6 +255,7 @@ impl ConversionOptions {
             summarize: config.llm.summarize,
             vision: config.llm.vision,
             keep_video,
+            text_only,
             resume,
             formats,
         }

@@ -59,6 +59,7 @@ pub enum Override {
     Vision,
     KeepVideo,
     Formats,
+    TextOnly,
 }
 
 /// The single current input form. Its serialized type/field names are retained
@@ -171,6 +172,9 @@ impl Draft {
         self.base_config = None;
         if !self.overrides.contains(&Override::KeepVideo) {
             v.keep_video = defaults.keep_video;
+        }
+        if !self.overrides.contains(&Override::TextOnly) {
+            v.text_only = defaults.text_only;
         }
         if !self.overrides.contains(&Override::Formats) {
             v.formats = defaults.formats;
@@ -2079,6 +2083,25 @@ mod tests {
         expected.options.vision = true;
         expected.options.resume = true;
         assert_eq!(draft, expected);
+    }
+
+    #[test]
+    fn text_only_follows_defaults_until_the_input_chooses_otherwise() {
+        let mut draft = Draft::new(true, "library".into(), ConversionOptions::default());
+        let defaults = ConversionOptions {
+            text_only: true,
+            ..Default::default()
+        };
+        draft.inherit(&defaults);
+        assert!(draft.options.text_only);
+        let mut config = ConfigFile::default();
+        draft.options.apply_to(&mut config);
+        assert_eq!(config.defaults.text_only, Some(true));
+
+        draft.options.text_only = false;
+        draft.overrides.insert(Override::TextOnly);
+        draft.inherit(&defaults);
+        assert!(!draft.options.text_only);
     }
 
     #[test]
