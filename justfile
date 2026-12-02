@@ -11,7 +11,26 @@ install:
         exit 1
     fi
     cargo build --release
+    # build.rs only warns when the Swift module fails, and a stale mlx.metallib
+    # can survive in target/; ask the fresh engine whether it links the backend.
+    if [[ "$(uname -m)" == arm64 && -z "${COURSE2MD_NO_APPLE:-}" ]] \
+        && target/release/course2mdke doctor 2>&1 | grep -q "Apple native backend is not included"; then
+        echo "The Apple native speech module did not build; see the swift build warnings above." >&2
+        echo "It needs full Xcode and its Metal Toolchain: xcodebuild -downloadComponent MetalToolchain" >&2
+        echo "After fixing the toolchain, rerun the Swift build with: cargo clean --release -p course2md" >&2
+        exit 1
+    fi
     cargo build --release --manifest-path desktop/Cargo.toml
+    # The desktop links its own copy of the core, whose cached build script can
+    # still carry an earlier failure (for example from before Xcode was selected).
+    if [[ "$(uname -m)" == arm64 && -z "${COURSE2MD_NO_APPLE:-}" ]]; then
+        core=$(ls -t desktop/target/release/build/course2md-*/output | head -1)
+        if ! grep -q "^cargo:rustc-cfg=apple_native$" "$core"; then
+            echo "The desktop build lacks the Apple native speech module ($core)." >&2
+            echo "Run: cargo clean --release -p course2md --manifest-path desktop/Cargo.toml" >&2
+            exit 1
+        fi
+    fi
 
     app=desktop/target/install/course2mdke.app
     bin="$app/Contents/MacOS"
