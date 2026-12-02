@@ -868,6 +868,25 @@ pub fn sidecar_subtitle(video: &Path) -> Option<SubtitleFetch> {
 
 /// 下载视频到 `dest`（默认 1080p 上限，mp4 合并）；调用方须先校验或归档旧文件。
 pub async fn download(url: &str, dest: &Path, max_height: u32, verbose: bool) -> Result<()> {
+    let format = format!("bv*[height<={max_height}]+ba/b[height<={max_height}]/b");
+    download_format(url, dest, &format, &dest.with_extension("mp4.part"), verbose).await
+}
+
+/// 仅文字稿只需要声音：只下载音轨，没有独立音轨时退回体积最小的整体文件。
+pub async fn download_audio(url: &str, dest: &Path, verbose: bool) -> Result<()> {
+    // yt-dlp strips a trailing .part from single-stream names, then its m4a fixup
+    // looks for the original name; keep the temporary name free of that suffix.
+    download_format(url, dest, "ba[ext=m4a]/ba/w", &dest.with_extension("download.m4a"), verbose)
+        .await
+}
+
+async fn download_format(
+    url: &str,
+    dest: &Path,
+    fmt: &str,
+    tmp: &Path,
+    verbose: bool,
+) -> Result<()> {
     ensure!(
         !dest.exists(),
         "视频位置已有未校验的文件 / An unverified file already exists at the video location"
@@ -875,7 +894,7 @@ pub async fn download(url: &str, dest: &Path, max_height: u32, verbose: bool) ->
     if let Some(p) = dest.parent() {
         tokio::fs::create_dir_all(p).await?;
     }
-    let tmp: PathBuf = dest.with_extension("mp4.part");
+    let tmp = tmp.to_path_buf();
     // 瞬时网络错误由外层循环重试（共 DOWNLOAD_ATTEMPTS 次）；412 走专用退避；
     // 确定性错误（4xx/私有视频等）立即返回；每轮都可被任务控制文件中止。
     let mut last_err = None;
@@ -893,10 +912,9 @@ pub async fn download(url: &str, dest: &Path, max_height: u32, verbose: bool) ->
         }
         let mut cmd = Command::new(crate::ytdlp::program());
         let _cookies = crate::auth::configure_ytdlp(cmd.as_std_mut(), url)?;
-        let fmt = format!("bv*[height<={max_height}]+ba/b[height<={max_height}]/b");
         ytdlp_base(&mut cmd).args([
             "-f",
-            &fmt,
+            fmt,
             "-S",
             "ext:mp4:m4a",
             "--merge-output-format",

@@ -218,6 +218,9 @@ pub struct PipelineConfig {
     pub formats: Vec<OutputFormat>,
     pub model_dir: PathBuf,
     pub keep_video: bool,
+    /// 仅文字稿：跳过视频下载和截图，在线来源无字幕时只下载音频
+    #[serde(default)]
+    pub text_only: bool,
     pub no_download: bool,
     /// 断点续跑：跳过输出目录中已完成的 ASR chunk
     pub resume: bool,
@@ -770,6 +773,7 @@ mod tests {
             formats: vec![OutputFormat::Md],
             model_dir: "/tmp/m".into(),
             keep_video: false,
+            text_only: false,
             no_download: false,
             resume: false,
             llm: Default::default(),

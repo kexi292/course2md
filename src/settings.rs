@@ -29,6 +29,8 @@ pub struct Defaults {
     pub formats: Option<Vec<crate::config::OutputFormat>>,
     pub model_dir: Option<PathBuf>,
     pub keep_video: Option<bool>,
+    /// 仅文字稿：不下载视频、不截图
+    pub text_only: Option<bool>,
     pub no_download: Option<bool>,
     pub resume: Option<bool>,
     /// GPU 卸载层数（llama-server -ngl，0-99；仅 gpu 后端生效）
@@ -239,6 +241,8 @@ const TEMPLATE: &str = r#"# course2mdke 配置 / Configuration
 #model_dir = "~/.cache/course2md/models"
 # 成功后保留下载的视频 / Keep downloaded video after success
 #keep_video = false
+# 仅文字稿：不下载视频、不截图，省流量 / Text only: skip video and screenshots to save bandwidth
+#text_only = false
 # 从语音检查点恢复 / Resume from speech checkpoints
 #resume = DEFAULT_RESUME
 
@@ -380,6 +384,7 @@ pub fn print_effective(cfg: &ConfigFile) {
             .unwrap_or_else(|| "(系统缓存 / platform cache)".into())
     );
     println!("  keep_video     : {}", d.keep_video.unwrap_or(false));
+    println!("  text_only      : {}", d.text_only.unwrap_or(false));
     println!("  no_download    : {}", d.no_download.unwrap_or(false));
     println!(
         "  resume         : {}",

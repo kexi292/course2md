@@ -180,6 +180,11 @@ pub struct RunOpts {
     #[arg(help_heading = "输入与输出 / Input and output")]
     pub no_keep_video: bool,
 
+    /// 仅生成文字稿：不下载视频、不截图；有字幕只用字幕，否则只下载音频 / Text only: no video or screenshots; use subtitles, otherwise download audio only
+    #[arg(long)]
+    #[arg(help_heading = "输入与输出 / Input and output")]
+    pub text_only: bool,
+
     /// 复用输出目录中已有的 media.mp4 / Reuse media.mp4 already in the output directory
     #[arg(long)]
     #[arg(help_heading = "输入与输出 / Input and output")]

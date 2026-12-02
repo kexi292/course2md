@@ -113,6 +113,7 @@ pub fn resolve(
             .unwrap_or_else(default_formats),
         model_dir: config::model_dir_from(opts.model_dir.as_deref().or(d.model_dir.as_deref())),
         keep_video: !opts.no_keep_video && (opts.keep_video || d.keep_video.unwrap_or(false)),
+        text_only: opts.text_only || d.text_only.unwrap_or(false),
         no_download: opts.no_download || d.no_download.unwrap_or(false),
         resume: config::resolve_resume(opts.resume, opts.no_resume, d.resume),
         llm: llm_settings,
@@ -188,6 +189,20 @@ mod tests {
         assert!(!cfg.keep_video && !cfg.resume);
         assert_eq!(cfg.stable_secs, -1.0);
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn text_only_comes_from_the_flag_or_the_configuration() {
+        let mut file = settings::ConfigFile::default();
+        let cfg = resolve("video".into(), &RunOpts::default(), &file).unwrap();
+        assert!(!cfg.text_only);
+        let opts = RunOpts {
+            text_only: true,
+            ..Default::default()
+        };
+        assert!(resolve("video".into(), &opts, &file).unwrap().text_only);
+        file.defaults.text_only = Some(true);
+        assert!(resolve("video".into(), &RunOpts::default(), &file).unwrap().text_only);
     }
 
     #[test]
