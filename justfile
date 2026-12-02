@@ -24,7 +24,7 @@ install:
     # The desktop links its own copy of the core, whose cached build script can
     # still carry an earlier failure (for example from before Xcode was selected).
     if [[ "$(uname -m)" == arm64 && -z "${COURSE2MD_NO_APPLE:-}" ]]; then
-        core=$(ls -t desktop/target/release/build/course2md-*/output | head -1)
+        core=$(ls -t desktop/target/release/build/course2md-*/output | grep -E '/course2md-[0-9a-f]{16}/output$' | head -1)
         if ! grep -q "^cargo:rustc-cfg=apple_native$" "$core"; then
             echo "The desktop build lacks the Apple native speech module ($core)." >&2
             echo "Run: cargo clean --release -p course2md --manifest-path desktop/Cargo.toml" >&2
