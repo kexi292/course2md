@@ -1249,11 +1249,13 @@ impl Desktop {
         &self,
         candidate: &source::SourceCandidate,
         title: String,
+        folder: Option<u64>,
     ) -> Result<TaskPlan> {
         let mut draft = self.workspace.as_ref()
             .and_then(|workspace| workspace.state.draft())
             .context("当前输入尚未准备好")?.clone();
         draft.title = title.clone();
+        draft.folder = draft.folder.or(folder);
         draft.input = candidate.input.clone();
         draft.subtitle = None;
         let identity = course2md::fetch::candidate_identity(candidate)
@@ -1268,6 +1270,49 @@ impl Desktop {
             ..Default::default()
         };
         self.build_plan_for_source(PlanValidation::Submission, &draft, source, true)
+    }
+
+    /// A batch from one channel or playlist goes into a folder named after it,
+    /// unless the user already chose a folder for this input.
+    fn collection_folder(&mut self, name: &str, cx: &mut Context<Self>) -> Result<Option<u64>> {
+        let Some(workspace) = &self.workspace else {
+            return Ok(None);
+        };
+        let Some(draft) = workspace.state.draft() else {
+            return Ok(None);
+        };
+        if draft.folder.is_some() {
+            return Ok(None);
+        }
+        let root = workspace
+            .state
+            .library(&draft.library_id)
+            .context("保存位置已不在课程库中，请选择保存位置")?
+            .root
+            .clone();
+        let name = collection_folder_name(name);
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let mut folder = None;
+        let library = organize::Library::edit(&root, |library| {
+            let existing = library
+                .folders
+                .iter()
+                .find(|(_, value)| value.to_lowercase() == name.to_lowercase())
+                .map(|(id, _)| *id);
+            folder = Some(match existing {
+                Some(id) => id,
+                None => library.rename(None, &name)?,
+            });
+            Ok(())
+        })?;
+        if self.library_root == root {
+            self.library = library.clone();
+        }
+        self.library_indexes.insert(root, library);
+        self.refresh_library(cx);
+        Ok(folder)
     }
 
     // Validate every plan before the transaction so a failed item keeps the selection intact.
@@ -1287,6 +1332,17 @@ impl Desktop {
         }
         self.message = None;
         let collection = self.source_collection_name.clone();
+        let folder = match collection.as_deref().filter(|_| selected.len() > 1) {
+            Some(name) => match self.collection_folder(name, cx) {
+                Ok(folder) => folder,
+                Err(error) => {
+                    self.message = Some(format!("选中的视频尚未加入队列：{error:#}"));
+                    cx.notify();
+                    return;
+                }
+            },
+            None => None,
+        };
         let mut plans = Vec::new();
         let mut skipped = 0usize;
         for (index, candidate) in selected {
@@ -1295,7 +1351,7 @@ impl Desktop {
                 continue;
             }
             let title = batch_note_title(&candidate, collection.as_deref(), index);
-            match self.build_batch_plan(&candidate, title) {
+            match self.build_batch_plan(&candidate, title, folder) {
                 Ok(plan) => plans.push(plan),
                 Err(error) => {
                     self.message = Some(format!("选中的视频尚未加入队列：{error:#}"));
@@ -4132,6 +4188,18 @@ impl ConversionOptions {
     }
 }
 
+/// yt-dlp names channel tabs "<channel> - Videos"; the folder is the channel itself.
+fn collection_folder_name(title: &str) -> String {
+    let title = title.trim();
+    let title = [" - Videos", " - Live"]
+        .iter()
+        .find_map(|suffix| title.strip_suffix(suffix))
+        .unwrap_or(title)
+        .trim();
+    let name = if title == "未分类" { "未分类视频" } else { title };
+    name.chars().take(60).collect()
+}
+
 fn batch_note_title(
     candidate: &source::SourceCandidate,
     collection: Option<&str>,
@@ -4678,6 +4746,14 @@ mod tests {
         assert_eq!(draft.local_provider, Some(3));
         let next = crate::workspace::Draft::new(true, "library".into(), Default::default());
         assert_eq!(next.local_provider, Some(0));
+    }
+
+    #[test]
+    fn collection_folder_name_uses_the_channel_name() {
+        assert_eq!(super::collection_folder_name("3Blue1Brown - Videos"), "3Blue1Brown");
+        assert_eq!(super::collection_folder_name(" 合辑 "), "合辑");
+        assert_eq!(super::collection_folder_name("未分类"), "未分类视频");
+        assert_eq!(super::collection_folder_name(&"长".repeat(80)).chars().count(), 60);
     }
 
     #[test]
