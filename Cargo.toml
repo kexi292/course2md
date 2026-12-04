@@ -5,6 +5,10 @@ edition = "2024"
 description = "Turn online course videos (YouTube/Bilibili) into image+transcript markdown notes"
 license = "MIT"
 
+[[bin]]
+name = "course2mdke"
+path = "src/main.rs"
+
 [dependencies]
 qrcode = { version = "0.14.1", default-features = false }
 anyhow = "1"

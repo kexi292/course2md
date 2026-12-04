@@ -68,7 +68,7 @@ fn run_wizard(
     model_dir_override: Option<&std::path::Path>,
 ) -> Result<crate::settings::ConfigFile> {
     println!(
-        "欢迎使用 course2md！选择字幕不可用时的语音转写方式。 / Welcome! Choose how to transcribe when subtitles are unavailable."
+        "欢迎使用 course2mdke！选择字幕不可用时的语音转写方式。 / Welcome! Choose how to transcribe when subtitles are unavailable."
     );
     println!("{}", crate::auth::BILIBILI_SETUP_TIP);
     println!();
@@ -133,7 +133,7 @@ fn run_wizard(
                         1 => use_cloud = true,
                         _ => {
                             println!(
-                                "稍后下载模型，再重新运行视频命令： / Download the model, then rerun your video command: course2md models download"
+                                "稍后下载模型，再重新运行视频命令： / Download the model, then rerun your video command: course2mdke models download"
                             );
                             return Err(ExitWizard.into());
                         }
@@ -183,7 +183,7 @@ fn pick_local_provider() -> Result<LocalPick> {
     }
     if cands.is_empty() {
         println!(
-            "本地识别依赖尚未安装。可先退出运行 course2md doctor，或继续配置云端 API。 / Local transcription is unavailable. Exit and run course2md doctor, or configure cloud API."
+            "本地识别依赖尚未安装。可先退出运行 course2mdke doctor，或继续配置云端 API。 / Local transcription is unavailable. Exit and run course2mdke doctor, or configure cloud API."
         );
         return select(
             "下一步 / Next step",

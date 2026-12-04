@@ -794,10 +794,20 @@ impl Ledger {
 
 /// Persist batching policy before sending requests; preserve legacy receipt identities.
 pub(crate) fn cross_section_batches(purpose: &str) -> Result<bool> {
+    batching_policy(purpose, "cross-section-v1")
+}
+
+/// Batches bounded by text length; tasks that already sent requests keep their
+/// earlier batches so completed responses are still reused.
+pub(crate) fn char_limited_batches(purpose: &str) -> Result<bool> {
+    batching_policy(purpose, "char-limit-v1")
+}
+
+fn batching_policy(purpose: &str, policy: &str) -> Result<bool> {
     let Some(ledger) = active() else {
         return Ok(true);
     };
-    let marker = ledger.dir.join(format!("{purpose}.cross-section-v1"));
+    let marker = ledger.dir.join(format!("{purpose}.{policy}"));
     if marker.exists() {
         anyhow::ensure!(
             std::fs::read(&marker)? == b"1",

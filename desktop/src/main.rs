@@ -32,6 +32,7 @@ mod settings_ui;
 mod source;
 mod storage;
 mod storage_ui;
+mod subscriptions;
 mod task_ui;
 // Token items ship ahead of the page milestones that adopt them (M3+); the
 // module-wide allowance keeps staged tokens from tripping the zero-warning bar.
@@ -207,6 +208,9 @@ struct ConversionOptions {
     #[serde(default)]
     vision: bool,
     keep_video: bool,
+    /// Transcript only: no video download and no screenshots.
+    #[serde(default)]
+    text_only: bool,
     resume: bool,
     formats: [bool; 3],
 }
@@ -230,6 +234,7 @@ impl ConversionOptions {
         };
         let llm = config.llm.enabled;
         let keep_video = config.defaults.keep_video.unwrap_or(false);
+        let text_only = config.defaults.text_only.unwrap_or(false);
         let resume = true;
         let formats = config
             .defaults
@@ -251,6 +256,7 @@ impl ConversionOptions {
             summarize: config.llm.summarize,
             vision: config.llm.vision,
             keep_video,
+            text_only,
             resume,
             formats,
         }
@@ -299,6 +305,10 @@ struct Desktop {
     source_preview: Option<source::Source>,
     source_candidates: Vec<source::SourceCandidate>,
     selected_candidates: std::collections::BTreeSet<String>,
+    /// Subscribe the listed channel while queuing its selected videos.
+    subscribe_collection: bool,
+    /// A followed channel's listing is being read in the background.
+    subscription_check: Option<String>,
     source_collection_name: Option<String>,
     source_candidate_covers: HashMap<String, PathBuf>,
     source_covers_cancel: Option<Arc<AtomicBool>>,
@@ -360,6 +370,11 @@ struct Desktop {
     closing: bool,
     /// A queued task's credentials are being resolved off the UI thread before it can start.
     start_pending: bool,
+    /// YouTube asked to confirm the user is not a bot; starting more tasks would only
+    /// extend the block. Held until the user resumes a task.
+    queue_held: bool,
+    /// Which part of the task list is shown; finished work stays out of the way.
+    task_filter: task_ui::TaskFilter,
     task_status: String,
     task_error: Option<String>,
     progress: BTreeMap<String, activity::Activity>,
@@ -695,6 +710,8 @@ impl Desktop {
             source_preview: None,
             source_candidates: Vec::new(),
             selected_candidates: Default::default(),
+            subscribe_collection: false,
+            subscription_check: None,
             source_collection_name: None,
             source_candidate_covers: HashMap::new(),
             source_covers_cancel: None,
@@ -760,6 +777,8 @@ impl Desktop {
             cancelling: false,
             closing: false,
             start_pending: false,
+            queue_held: false,
+            task_filter: Default::default(),
             task_error: None,
             task_status: String::new(),
             progress: BTreeMap::new(),
@@ -1246,6 +1265,7 @@ impl Desktop {
             }
         } else {
             self.start_next_task(cx);
+            self.check_due_subscription(cx);
         }
         let ticking = save || immediate || self.job.is_some() || self.event_repaint_pending;
         // 模型下载与任务同一合帧节奏（此前 1s，设置页进度条明显滞后）
@@ -1761,7 +1781,7 @@ fn main() {
             },
             |window, cx| {
                 startup_log("native window callback entered");
-                window.set_window_title("course2md");
+                window.set_window_title("course2mdke");
                 #[cfg(feature = "performance")]
                 performance::start(window, cx);
                 window
@@ -1836,7 +1856,7 @@ fn main() {
                 root
             },
         )
-        .expect("无法创建 course2md 窗口");
+        .expect("无法创建 course2mdke 窗口");
         startup_log("native window creation completed");
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -1855,10 +1875,10 @@ fn main() {
             KeyBinding::new("secondary-f", SearchContent, None),
         ]);
         cx.set_menus([
-            gpui::Menu::new("course2md").items([
-                gpui::MenuItem::action("关于 course2md", OpenAbout),
+            gpui::Menu::new("course2mdke").items([
+                gpui::MenuItem::action("关于 course2mdke", OpenAbout),
                 gpui::MenuItem::action("设置…", OpenSettings),
-                gpui::MenuItem::action("退出 course2md", Quit),
+                gpui::MenuItem::action("退出 course2mdke", Quit),
             ]),
             gpui::Menu::new("文件").items([gpui::MenuItem::action("导入视频", ImportVideo)]),
             gpui::Menu::new("查找")

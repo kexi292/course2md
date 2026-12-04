@@ -234,7 +234,7 @@ fn file_complete(path: &Path) -> bool {
 pub fn ensure_llama(root: &Path) -> Result<LlamaAsr> {
     if !llama_ready(root) {
         anyhow::bail!(
-            "缺少识别模型 / Speech models missing. 运行 / Run: course2md models download\n目录 / Directory: {}",
+            "缺少识别模型 / Speech models missing. 运行 / Run: course2mdke models download\n目录 / Directory: {}",
             root.display()
         );
     }
@@ -480,7 +480,7 @@ pub fn list_models(root: &Path) {
     );
     if !llama_ready(root) {
         println!(
-            "下载或修复 / Download or repair: course2md models download --dir {:?}",
+            "下载或修复 / Download or repair: course2mdke models download --dir {:?}",
             root
         );
     }

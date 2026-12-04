@@ -79,7 +79,7 @@ jobs:
       - name: Package (unix)
         if: matrix.exe != true
         run: |
-          cp "target/${{ matrix.target }}/release/course2md" "${{ matrix.asset }}"
+          cp "target/${{ matrix.target }}/release/course2mdke" "${{ matrix.asset }}"
           chmod +x "${{ matrix.asset }}"
           if [[ "$RUNNER_OS" != "macOS" ]]; then exit 0; fi
           if [ -z "${{ secrets.MACOS_CERT_P12 }}" ]; then
@@ -105,7 +105,7 @@ jobs:
         if: matrix.exe == true
         shell: bash
         run: |
-          cp "target/${{ matrix.target }}/release/course2md.exe" "${{ matrix.asset }}"
+          cp "target/${{ matrix.target }}/release/course2mdke.exe" "${{ matrix.asset }}"
 
       # MLX Metal kernels（CoreML 推理运行时需要，与二进制同目录）
       - name: Collect mlx.metallib (macos arm64)

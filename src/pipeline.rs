@@ -760,7 +760,32 @@ async fn run_prepared(
     };
     let media_existed = !is_local && prepare_cached_media_async(cfg).await?;
     crate::dispatch::check_control()?;
-    if !is_local && !media_existed {
+    // Text only: subtitles need no media at all; speech recognition needs only the audio
+    // track. A video already on disk is reused instead of downloading anything.
+    let text_only = cfg.text_only;
+    let audio_source = (text_only && !is_local && !media_existed && selected.is_none())
+        .then(|| cfg.out_dir.join("media-audio.m4a"));
+    if let Some(source) = &audio_source {
+        let marker = cfg.out_dir.join("media-audio.sha256");
+        let verified = {
+            let (source, marker) = (source.clone(), marker.clone());
+            blocking(move || verified_file(&source, &marker)).await?
+        };
+        if !verified {
+            anyhow::ensure!(
+                !cfg.no_download,
+                "找不到已保存的音频 / Cached audio missing"
+            );
+            let _ = std::fs::remove_file(source);
+            progress::stage("download", "start");
+            fetch::download_audio(&cfg.url, source, tracing::enabled!(tracing::Level::DEBUG))
+                .await?;
+            save_file_digest_async(source.clone(), marker).await?;
+            progress::stage("download", "done");
+        }
+    }
+    let media_path = audio_source.clone().unwrap_or(media_path);
+    if !is_local && !media_existed && !text_only {
         anyhow::ensure!(
             !cfg.no_download,
             "找不到已保存的视频 / Cached video missing"
@@ -782,6 +807,9 @@ async fn run_prepared(
     // 被 dropped 的分支由 kill_on_drop 清理其子进程
     let (frames_result, transcript_result) = tokio::join!(
         async {
+            if text_only {
+                return Ok(Vec::new());
+            }
             tokio::select! {
                 r = cached_frames(cfg, &media_path) => r,
                 e = crate::dispatch::watch_control() => Err(e),
@@ -832,6 +860,10 @@ async fn run_prepared(
         }
     );
     let frames = match frames_result {
+        Ok(_) if text_only => {
+            outcomes.screenshots = Outcome::not_requested();
+            Vec::new()
+        }
         Ok(frames) if !frames.is_empty() => {
             outcomes.screenshots = Outcome::succeeded();
             frames
@@ -966,7 +998,10 @@ async fn run_prepared(
             &serde_json::json!({"success":true,"task_id":target.task_id,"version_id":target.version_id,"transcript_source":transcript.source,"outcomes":manifest.outcomes,"out_dir":target.version_dir()}),
         )?,
     )?;
-    if should_delete_media(is_local, cfg.no_download, media_existed, cfg.keep_video) {
+    if let Some(source) = &audio_source {
+        let _ = std::fs::remove_file(source);
+        let _ = std::fs::remove_file(cfg.out_dir.join("media-audio.sha256"));
+    } else if should_delete_media(is_local, cfg.no_download, media_existed, cfg.keep_video) {
         let _ = std::fs::remove_file(&media_path);
     }
     emit_done(target, &manifest, &sections, started);
@@ -982,7 +1017,7 @@ async fn run_prepared(
         );
         if !cfg.llm.needs_service() && !cfg.llm.disable_hint {
             eprintln!(
-                "提示：可运行 course2md llm setup 开启 AI 润色与总结；--no-llm-hint 可关闭此提示。 / Tip: run course2md llm setup to enable AI proofreading and summaries; use --no-llm-hint to hide this tip."
+                "提示：可运行 course2mdke llm setup 开启 AI 润色与总结；--no-llm-hint 可关闭此提示。 / Tip: run course2mdke llm setup to enable AI proofreading and summaries; use --no-llm-hint to hide this tip."
             );
         }
     }
@@ -1473,6 +1508,7 @@ mod tests {
             formats: vec![c::OutputFormat::Md],
             model_dir: dir.clone(),
             keep_video: true,
+            text_only: false,
             no_download: true,
             resume: false,
             llm: Default::default(),

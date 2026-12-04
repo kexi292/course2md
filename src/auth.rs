@@ -21,18 +21,80 @@ const COOKIE_NAMES: &[&str] = &[
 ];
 type Cookies = BTreeMap<String, String>;
 
-pub const BILIBILI_SETUP_TIP: &str = "使用 Bilibili 视频时，推荐先运行 course2md --login bilibili 扫码登录，可下载账号权限范围内更高清晰度的视频。 / For Bilibili videos, run course2md --login bilibili first to scan a QR code; downloads can then use higher resolutions available to your account.";
+pub const BILIBILI_SETUP_TIP: &str = "使用 Bilibili 视频时，推荐先运行 course2mdke --login bilibili 扫码登录，可下载账号权限范围内更高清晰度的视频。 / For Bilibili videos, run course2mdke --login bilibili first to scan a QR code; downloads can then use higher resolutions available to your account.";
 
 /// Keep the original failure visible; login is a suggested next step, not a diagnosis.
 pub fn with_bilibili_login_tip(url: &str, error: anyhow::Error) -> anyhow::Error {
     let message = format!("{error:#}");
     if is_bilibili_url(url) && !message.contains("--login bilibili") {
         anyhow::anyhow!(
-            "{message}\n提示：可运行 course2md --login bilibili 扫码登录后重试；已登录时可重新登录。 / Hint: run course2md --login bilibili and scan the QR code to retry; if already logged in, log in again."
+            "{message}\n提示：可运行 course2mdke --login bilibili 扫码登录后重试；已登录时可重新登录。 / Hint: run course2mdke --login bilibili and scan the QR code to retry; if already logged in, log in again."
         )
     } else {
         error
     }
+}
+
+/// YouTube 拦截了未登录的批量请求；重试只会加重限制。
+pub fn is_youtube_bot_check(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("sign in to confirm") && lower.contains("not a bot")
+}
+
+pub fn with_youtube_login_tip(error: anyhow::Error) -> anyhow::Error {
+    let message = format!("{error:#}");
+    if is_youtube_bot_check(&message) {
+        anyhow::anyhow!(
+            "{message}\n提示：YouTube 要求确认不是机器人。请在 Chrome 中登录 YouTube，并在 {} 中设置 [youtube] cookies_from_browser = \"chrome\"，稍后再继续任务。 / Hint: YouTube asked to confirm you are not a bot. Log in to YouTube in Chrome, set [youtube] cookies_from_browser = \"chrome\" in {}, and resume later.",
+            crate::settings::config_path().display(),
+            crate::settings::config_path().display(),
+        )
+    } else {
+        error
+    }
+}
+
+pub fn is_youtube_url(input: &str) -> bool {
+    let parsed = url::Url::parse(input).or_else(|_| url::Url::parse(&format!("https://{input}")));
+    parsed.is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some_and(|host| {
+                host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be"
+            })
+    })
+}
+
+/// 每个视频之间、每次请求之间留出间隔：任务本就逐个执行，放慢节奏换取不被拦截。
+fn youtube_args(settings: &crate::settings::YoutubeSettings) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--sleep-requests",
+        "1",
+        "--sleep-subtitles",
+        "5",
+        "--sleep-interval",
+        "15",
+        "--max-sleep-interval",
+        "45",
+    ]
+    .map(String::from)
+    .into();
+    if let Some(browser) = settings
+        .cookies_from_browser
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        args.extend(["--cookies-from-browser".into(), browser.into()]);
+    }
+    if let Some(proxy) = settings
+        .proxy
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        args.extend(["--proxy".into(), proxy.into()]);
+    }
+    args
 }
 
 pub fn cookie_path() -> PathBuf {
@@ -56,6 +118,10 @@ pub fn configure_ytdlp(
     command: &mut std::process::Command,
     url: &str,
 ) -> Result<Option<tempfile::NamedTempFile>> {
+    if is_youtube_url(url) {
+        command.args(youtube_args(&crate::settings::load()?.youtube));
+        return Ok(None);
+    }
     configure_with_path(command, url, &cookie_path())
 }
 
@@ -72,7 +138,7 @@ fn configure_with_path(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
             return Err(e)
-                .context("无法读取 Bilibili 登录状态，请重新运行 course2md --login bilibili / Cannot read Bilibili login state; run course2md --login bilibili again");
+                .context("无法读取 Bilibili 登录状态，请重新运行 course2mdke --login bilibili / Cannot read Bilibili login state; run course2mdke --login bilibili again");
         }
     };
     let mut file = tempfile::NamedTempFile::new()?;
@@ -267,7 +333,7 @@ fn finish_with(
     }
     ensure!(
         complete(cookies),
-        "登录响应缺少凭据，请重新运行 course2md --login bilibili / Login response is missing credentials; run course2md --login bilibili again"
+        "登录响应缺少凭据，请重新运行 course2mdke --login bilibili / Login response is missing credentials; run course2mdke --login bilibili again"
     );
     let profile = data(fetch(
         "https://api.bilibili.com/x/web-interface/nav",
@@ -497,7 +563,7 @@ pub fn login_bilibili() -> Result<()> {
                 }
             }
             QrPoll::Expired => bail!(
-                "二维码已过期，请重新运行 course2md --login bilibili / QR code expired; run course2md --login bilibili again"
+                "二维码已过期，请重新运行 course2mdke --login bilibili / QR code expired; run course2mdke --login bilibili again"
             ),
             QrPoll::Authenticated(login) => {
                 login.save()?;
@@ -620,6 +686,43 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn youtube_requests_are_paced_and_use_configured_login_and_proxy() {
+        let paced = youtube_args(&Default::default());
+        assert!(paced.windows(2).any(|w| w == ["--sleep-interval", "15"]));
+        assert!(
+            !paced
+                .iter()
+                .any(|a| a == "--cookies-from-browser" || a == "--proxy")
+        );
+        let settings = crate::settings::YoutubeSettings {
+            cookies_from_browser: Some(" chrome ".into()),
+            proxy: Some("http://127.0.0.1:7897".into()),
+        };
+        let args = youtube_args(&settings);
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--cookies-from-browser", "chrome"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--proxy", "http://127.0.0.1:7897"])
+        );
+        assert!(is_youtube_url("https://www.youtube.com/watch?v=x"));
+        assert!(is_youtube_url("https://youtu.be/x"));
+        assert!(!is_youtube_url("https://www.bilibili.com/video/BV1"));
+        assert!(!is_youtube_url("https://notyoutube.com/x"));
+    }
+
+    #[test]
+    fn bot_checks_get_login_guidance() {
+        let text = "ERROR: [youtube] rb8wQ2fYm3U: Sign in to confirm you’re not a bot. This helps protect our community.";
+        assert!(is_youtube_bot_check(text));
+        let error = with_youtube_login_tip(anyhow::anyhow!(text));
+        assert!(format!("{error:#}").contains("cookies_from_browser"));
+        assert!(!is_youtube_bot_check("ERROR: HTTP Error 404"));
     }
 
     #[test]

@@ -367,7 +367,7 @@ pub fn resolve_cli() -> Result<PathBuf> {
         );
         return Ok(path);
     }
-    let name = format!("course2md{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("course2mdke{}", std::env::consts::EXE_SUFFIX);
     let mut candidates = Vec::new();
     if let Some(dir) = std::env::current_exe()?.parent() {
         candidates.push(dir.join(&name));
@@ -376,7 +376,7 @@ pub fn resolve_cli() -> Result<PathBuf> {
     candidates
         .into_iter()
         .find(|p| p.is_file())
-        .context("找不到 course2md 引擎。请将 CLI 放在应用旁，或设置 COURSE2MD_BIN。")
+        .context("找不到 course2mdke 引擎。请将 CLI 放在应用旁，或设置 COURSE2MD_BIN。")
 }
 
 #[derive(Clone)]
@@ -402,7 +402,7 @@ impl Environment {
             let commands: Vec<(&'static str, &Path, &'static str)> = vec![
                 (
                     "engine",
-                    cli.as_deref().unwrap_or(Path::new("course2md")),
+                    cli.as_deref().unwrap_or(Path::new("course2mdke")),
                     "--version",
                 ),
                 ("ffmpeg", Path::new("ffmpeg"), "-version"),

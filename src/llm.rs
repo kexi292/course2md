@@ -16,8 +16,11 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const DEFAULT_PROMPT: &str = "你是视频逐字稿校对器。输入的每一项是一段已按自然停顿组织的连续讲解。\
-修正明显的语音识别错误（错别字、同音字、专有名词拼写），删除不影响原意的冗余口头填充，\
-并修复不自然的断句和标点，使文字自然、书面化。不得概括、扩写、翻译 text 字段、增删实质内容或改变原意；\
+修正明显的语音识别错误（错别字、同音字、专有名词拼写），并修复不自然的断句和标点，使文字自然、书面化。\
+删除口语填充：作停顿用的语气词（嗯、呃、啊、哦、哈等），无实义的口头禅\
+（作停顿用的\"这个\"\"那个\"\"就是说\"\"然后\"\"对吧\"\"好吧\"\"你知道吧\"等），\
+以及口吃式重复（如\"里面的里面的\"\"智智能\"只保留一次）；这些词表达实际指代、顺序、因果或态度时保留。\
+不得概括、扩写、翻译 text 字段、增删实质内容或改变原意；\
 保持原语言。若某条内容仅由语气词、口头禅或无实义片段构成（如单独的\"啊\"、\"对吧\"），\
 该条的 text 返回空字符串 \"\"（系统会删除该条）；有实质内容的条目不得删除。\
 输出与输入逐条对应的 JSON 对象 {\"segments\":[{\"id\":序号,\"text\":\"校对后的文本\"}]}，不要输出任何其他内容。";
@@ -56,6 +59,12 @@ impl NoteLanguage {
 
 /// 每次请求合并的语音段数。
 const BATCH: usize = 20;
+/// 每次校对请求的原文字数上限（至少一段）。没有截图时整段视频是一个小节，
+/// 20 段可达近万字，回复会写满 max_tokens 被截断。
+const MAX_BATCH_CHARS: usize = 1500;
+/// 回复因长度被截断的错误标记：校对据此把批次拆半重发。
+const RESPONSE_TRUNCATED: &str = "[response_truncated]";
+const SEGMENT_MISMATCH: &str = "[segment_mismatch]";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -162,10 +171,10 @@ pub fn endpoint(base_url: &str) -> String {
 /// 校验配置可直接使用。
 pub fn validate(s: &LlmSettings) -> Result<()> {
     if s.base_url.trim().is_empty() {
-        bail!("未配置 LLM 服务地址。 / LLM base URL is missing. Run: course2md llm setup");
+        bail!("未配置 LLM 服务地址。 / LLM base URL is missing. Run: course2mdke llm setup");
     }
     if s.model.trim().is_empty() {
-        bail!("未配置 LLM 模型。 / LLM model is missing. Run: course2md llm setup");
+        bail!("未配置 LLM 模型。 / LLM model is missing. Run: course2mdke llm setup");
     }
     crate::config::ensure_http_url(&s.base_url)?;
     Ok(())
@@ -312,11 +321,17 @@ pub fn polish_sections_report(
     let batch = if stage == "translation" { 1 } else { BATCH };
     let cross_sections =
         !s.vision && stage != "translation" && crate::dispatch::cross_section_batches(purpose)?;
+    let char_limit = stage != "translation" && crate::dispatch::char_limited_batches(purpose)?;
     let mut chunks: Vec<(usize, Vec<&mut TranscriptEvent>)> = Vec::new();
     for (si, sec) in sections.iter_mut().enumerate() {
         for event in &mut sec.speech {
+            let length = event.text.chars().count();
             if chunks.last().is_none_or(|(previous, chunk)| {
-                chunk.len() == batch || (!cross_sections && *previous != si)
+                chunk.len() == batch
+                    || (!cross_sections && *previous != si)
+                    || (char_limit
+                        && chunk.iter().map(|e| e.text.chars().count()).sum::<usize>() + length
+                            > MAX_BATCH_CHARS)
             }) {
                 chunks.push((si, Vec::new()));
             }
@@ -511,6 +526,14 @@ fn polish_chunk(
         crate::render::fmt_ts(chunk.last().unwrap().end)
     );
     match chat(agent, s, &items, image_b64, &description) {
+        Err(error) if chunk.len() > 1 && split_reason(&error).is_some() => {
+            // An unusable reply is retried as two smaller, new requests.
+            record_chunk(purpose, chunk, split_reason(&error).unwrap_or_default());
+            let (first, second) = chunk.split_at_mut(chunk.len() / 2);
+            let (a, b) = polish_chunk(agent, s, first, image_b64, warned);
+            let (c, d) = polish_chunk(agent, s, second, image_b64, warned);
+            (a + c, b + d)
+        }
         Ok(polished) => {
             let mismatched = apply_polish(chunk, &polished, s.note_language);
             if mismatched {
@@ -1022,7 +1045,36 @@ fn request_chat_once(
     })
 }
 
+/// Why a failed batch may be split and resent, if it may.
+fn split_reason(error: &anyhow::Error) -> Option<&'static str> {
+    let message = format!("{error:#}");
+    if message.contains(RESPONSE_TRUNCATED) {
+        Some("split_after_truncation")
+    } else if message.contains(SEGMENT_MISMATCH) {
+        Some("split_after_mismatch")
+    } else {
+        None
+    }
+}
+
 fn validate_chat_response(
+    value: &serde_json::Value,
+    body: &serde_json::Value,
+    purpose: &str,
+) -> Result<()> {
+    let result = validate_chat_content(value, body, purpose);
+    // Only an otherwise unusable reply counts as truncated; a complete one is kept.
+    match result {
+        Err(error) if value["choices"][0]["finish_reason"].as_str() == Some("length") => {
+            Err(error.context(format!(
+                "回复达到长度上限被截断 / Reply was cut off at the length limit {RESPONSE_TRUNCATED}"
+            )))
+        }
+        result => result,
+    }
+}
+
+fn validate_chat_content(
     value: &serde_json::Value,
     body: &serde_json::Value,
     purpose: &str,
@@ -1054,7 +1106,7 @@ fn validate_chat_response(
         let expected = serde_json::from_str::<Vec<serde_json::Value>>(input)?.len();
         anyhow::ensure!(
             segment_ids_match(&parsed, expected),
-            "校对结果与原文段落不对应，已保留原文 / Proofread segments do not match the input"
+            "校对结果与原文段落不对应，已保留原文 / Proofread segments do not match the input {SEGMENT_MISMATCH}"
         );
         if purpose == "translation" {
             anyhow::ensure!(
@@ -1237,7 +1289,7 @@ pub fn setup_interactive(
     }
     anyhow::ensure!(
         !cfg.llm.base_url.trim().is_empty() && !cfg.llm.model.trim().is_empty(),
-        "服务地址和模型名不能为空。交互设置请在终端运行 course2md llm setup；脚本请提供 --base-url <URL> --model <MODEL>（服务需要鉴权时加 --api-key）。 / Base URL and model are required. Run course2md llm setup in a terminal, or pass --base-url <URL> --model <MODEL> in scripts (add --api-key if authentication is required)."
+        "服务地址和模型名不能为空。交互设置请在终端运行 course2mdke llm setup；脚本请提供 --base-url <URL> --model <MODEL>（服务需要鉴权时加 --api-key）。 / Base URL and model are required. Run course2mdke llm setup in a terminal, or pass --base-url <URL> --model <MODEL> in scripts (add --api-key if authentication is required)."
     );
     // 容错：没写 scheme 时补 https://
     if !cfg.llm.base_url.is_empty() && !cfg.llm.base_url.contains("://") {
@@ -1308,7 +1360,7 @@ pub fn print_status(cfg: &crate::settings::ConfigFile) {
     println!("  并发请求 / Concurrent requests: {}", s.concurrency);
     println!("  使用提示 / Usage hint: {}", state(!s.disable_hint));
     if !s.enabled {
-        println!("开启润色 / Enable transcript polish: course2md llm setup");
+        println!("开启润色 / Enable transcript polish: course2mdke llm setup");
     }
 }
 

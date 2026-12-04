@@ -72,6 +72,7 @@ impl Desktop {
         self.generation_options_open = false;
         self.source_candidates.clear();
         self.selected_candidates.clear();
+        self.subscribe_collection = false;
         self.source_collection_name = None;
         self.source_candidate_covers.clear();
         self.source_collection_title = None;

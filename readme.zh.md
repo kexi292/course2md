@@ -1,4 +1,6 @@
-# course2md
+# course2mdke
+
+> **course2mdke** 是 mizorewww 的 [course2md](https://github.com/mizorewww/course2md) 的分支版本，增加了整个 YouTube 频道的批量处理：粘贴频道链接、勾选视频，文字稿会统一放进以频道命名的文件夹。下文的安装包和包名仍指向上游 course2md；安装本分支请从源码构建：macOS 运行 `just install`，会安装 `/Applications/course2mdke.app`。命令行程序名为 `course2mdke`。
 
 把 **YouTube、Bilibili 或本地视频**转换成带截图的 Markdown / HTML 笔记。在桌面应用里添加视频、生成笔记，再用课程库整理和阅读。
 

@@ -7,7 +7,7 @@ fn main() {
         // resource also gives Explorer and shortcuts the application icon.
         embed_resource::compile_for(
             "assets/windows.rc",
-            ["course2md-desktop"],
+            ["course2mdke-desktop"],
             embed_resource::ParamsIncludeDirs(["assets"]),
         )
         .manifest_required()

@@ -53,7 +53,7 @@ fn run(root: &Path, request: &Request) -> Output {
     let config = root.join("config/course2md");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("config.toml"), "[broken").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_course2md"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_course2mdke"))
         .arg("run-task")
         .current_dir(root)
         .env("XDG_CONFIG_HOME", root.join("config"))
@@ -142,7 +142,7 @@ fn scanning_finishes_before_a_slow_screenshot_reports_progress_with_estimated_to
     let mut request = request(root.path(), &video);
     request.duration = 18.;
     request.config.defaults.sample_interval = Some(1.);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_course2md"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_course2mdke"))
         .arg("run-task")
         .env("PATH", std::env::join_paths(paths).unwrap())
         .env("XDG_CONFIG_HOME", root.path().join("config"))
@@ -591,6 +591,131 @@ fn text_polish_batches_across_sections_and_keeps_legacy_receipts_safe() {
     assert_eq!(report.reused, 23);
     assert_eq!(report.uncertain, 1);
     assert_eq!(mock.calls.load(Ordering::SeqCst), 26);
+    drop(_guard);
+    // One request ledger may be active per process, so this runs here, not in parallel.
+    long_text_is_batched_by_length_and_a_truncated_reply_is_split();
+    a_mismatched_reply_is_split_down_to_single_segments();
+}
+
+/// Without screenshots a whole video is one section, so batches are bounded by
+/// text length, and a reply cut off at the length limit is retried in halves.
+fn long_text_is_batched_by_length_and_a_truncated_reply_is_split() {
+    use course2md::{
+        llm::{self, LlmSettings},
+        timeline::Section,
+    };
+    use std::sync::atomic::Ordering;
+    let mock = MockAi::respond_with(|_, body| {
+        let mut segments: Vec<serde_json::Value> =
+            serde_json::from_str(body["messages"][1]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        if segments.len() > 3 {
+            // A reply that ran out of room: valid JSON never arrives.
+            let cut_off = r#"{"segments": [{"id": 0, "text": "部分"#;
+            return Some((
+                200,
+                serde_json::json!({"choices":[
+                    {"finish_reason":"length","message":{"content":cut_off}}]}),
+            ));
+        }
+        for segment in &mut segments {
+            segment["text"] = format!("{} polished", segment["text"].as_str().unwrap()).into();
+        }
+        Some((
+            200,
+            serde_json::json!({"choices":[{"finish_reason":"stop","message":{"content":
+                serde_json::json!({"segments": segments}).to_string()}}]}),
+        ))
+    });
+    let root = tempfile::tempdir().unwrap();
+    let mut sections = vec![Section {
+        t: 0.,
+        end: 20.,
+        image: String::new(),
+        speech: (0..20)
+            .map(|i| TranscriptEvent {
+                start: i as f64,
+                end: (i + 1) as f64,
+                text: format!("{i:03}{}", "句".repeat(297)),
+                raw: None,
+                translation: None,
+            })
+            .collect(),
+    }];
+    let settings = LlmSettings {
+        enabled: true,
+        base_url: mock.url.clone(),
+        model: "length-test".into(),
+        retry_attempts: 1,
+        ..Default::default()
+    };
+    let _guard = course2md::dispatch::install(&root.path().join("work"), None, &Default::default())
+        .unwrap();
+    let report = llm::polish_sections_report(&mut sections, root.path(), &settings).unwrap();
+    assert_eq!(report.succeeded, 20);
+    assert_eq!(report.failed, 0);
+    // 300 chars each: four batches of five, and each splits into three requests.
+    assert_eq!(mock.calls.load(Ordering::SeqCst), 12);
+    for (i, event) in sections[0].speech.iter().enumerate() {
+        assert!(event.text.ends_with(" polished"), "{i}");
+    }
+}
+
+fn a_mismatched_reply_is_split_down_to_single_segments() {
+    use course2md::{
+        llm::{self, LlmSettings},
+        timeline::Section,
+    };
+    use std::sync::atomic::Ordering;
+    let mock = MockAi::respond_with(|_, body| {
+        let mut segments: Vec<serde_json::Value> =
+            serde_json::from_str(body["messages"][1]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        if segments.len() > 2 {
+            // The model merged two paragraphs, so ids no longer line up.
+            segments.pop();
+        }
+        for segment in &mut segments {
+            segment["text"] = format!("{} polished", segment["text"].as_str().unwrap()).into();
+        }
+        Some((
+            200,
+            serde_json::json!({"choices":[{"finish_reason":"stop","message":{"content":
+                serde_json::json!({"segments": segments}).to_string()}}]}),
+        ))
+    });
+    let root = tempfile::tempdir().unwrap();
+    let mut sections = vec![Section {
+        t: 0.,
+        end: 20.,
+        image: String::new(),
+        speech: (0..20)
+            .map(|i| TranscriptEvent {
+                start: i as f64,
+                end: (i + 1) as f64,
+                text: format!("{i:03}{}", "句".repeat(297)),
+                raw: None,
+                translation: None,
+            })
+            .collect(),
+    }];
+    let settings = LlmSettings {
+        enabled: true,
+        base_url: mock.url.clone(),
+        model: "mismatch-test".into(),
+        retry_attempts: 1,
+        ..Default::default()
+    };
+    let _guard = course2md::dispatch::install(&root.path().join("work"), None, &Default::default())
+        .unwrap();
+    let report = llm::polish_sections_report(&mut sections, root.path(), &settings).unwrap();
+    assert_eq!(report.succeeded, 20);
+    assert_eq!(report.failed, 0);
+    // Each batch of five: 5 fails, then 2 succeeds and 3 fails into 1 + 2.
+    assert_eq!(mock.calls.load(Ordering::SeqCst), 20);
+    for (i, event) in sections[0].speech.iter().enumerate() {
+        assert!(event.text.ends_with(" polished"), "{i}");
+    }
 }
 
 fn diagnostic_rounds(work: &Path) -> Vec<Vec<serde_json::Value>> {

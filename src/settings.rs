@@ -29,6 +29,8 @@ pub struct Defaults {
     pub formats: Option<Vec<crate::config::OutputFormat>>,
     pub model_dir: Option<PathBuf>,
     pub keep_video: Option<bool>,
+    /// 仅文字稿：不下载视频、不截图
+    pub text_only: Option<bool>,
     pub no_download: Option<bool>,
     pub resume: Option<bool>,
     /// GPU 卸载层数（llama-server -ngl，0-99；仅 gpu 后端生效）
@@ -95,6 +97,16 @@ pub struct DesktopSettings {
     pub reduce_motion: bool,
 }
 
+/// YouTube 访问设置：只作用于 YouTube 链接，Bilibili 等其他来源不受影响。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct YoutubeSettings {
+    /// 读取该浏览器的 YouTube 登录状态（yt-dlp --cookies-from-browser），如 "chrome"
+    pub cookies_from_browser: Option<String>,
+    /// yt-dlp 代理（--proxy），如 "http://127.0.0.1:7897"
+    pub proxy: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ConfigFile {
@@ -103,6 +115,7 @@ pub struct ConfigFile {
     pub llm: crate::llm::LlmSettings,
     pub translation: crate::llm::TranslationSettings,
     pub asr_api: AsrApi,
+    pub youtube: YoutubeSettings,
 }
 
 pub fn config_path() -> PathBuf {
@@ -179,10 +192,10 @@ pub fn template() -> String {
         )
 }
 
-const TEMPLATE: &str = r#"# course2md 配置 / Configuration
+const TEMPLATE: &str = r#"# course2mdke 配置 / Configuration
 # 优先级：命令行 > 本文件 > 内置默认 / Priority: CLI > this file > built-in defaults
 # 取消注释以设置默认值 / Uncomment values to set defaults
-# 查看当前设置：course2md config show / View settings: course2md config show
+# 查看当前设置：course2mdke config show / View settings: course2mdke config show
 
 [defaults]
 # 输出根目录，按平台/标题/ID 分类 / Output root, organized by platform/title/ID
@@ -206,7 +219,7 @@ const TEMPLATE: &str = r#"# course2md 配置 / Configuration
 # gpu/cpu: 需要 llama-server 和约 2.4GB 模型 / requires llama-server and ~2.4GB model
 # npu: Intel NPU，需要 OpenVINO / Intel NPU, requires OpenVINO
 # api: 云端识别，需要 API 密钥 / cloud transcription, requires an API key
-# 留空自动选择后端；course2md doctor 查看可用性 / Leave unset for automatic selection; check with course2md doctor
+# 留空自动选择后端；course2mdke doctor 查看可用性 / Leave unset for automatic selection; check with course2mdke doctor
 #provider = "gpu"
 # 云端以 HTTP 400/422 明确拒绝音频时，改用指定本机后端；其他错误不自动重发
 #asr_fallback_provider = "cpu"
@@ -228,8 +241,16 @@ const TEMPLATE: &str = r#"# course2md 配置 / Configuration
 #model_dir = "~/.cache/course2md/models"
 # 成功后保留下载的视频 / Keep downloaded video after success
 #keep_video = false
+# 仅文字稿：不下载视频、不截图，省流量 / Text only: skip video and screenshots to save bandwidth
+#text_only = false
 # 从语音检查点恢复 / Resume from speech checkpoints
 #resume = DEFAULT_RESUME
+
+[youtube]
+# 使用浏览器中的 YouTube 登录状态，避免“确认你不是机器人” / Use the browser's YouTube login to avoid bot checks
+#cookies_from_browser = "chrome"
+# 访问 YouTube 使用的代理 / Proxy for YouTube requests
+#proxy = "http://127.0.0.1:7897"
 
 [asr_api]
 # 语音服务协议 / Speech service protocol
@@ -247,7 +268,7 @@ const TEMPLATE: &str = r#"# course2md 配置 / Configuration
 #model = "fun-asr-flash-2026-06-15"
 
 [llm]
-# 可选 AI 润色；运行 course2md llm setup 配置 / Optional AI proofreading; configure with course2md llm setup
+# 可选 AI 润色；运行 course2mdke llm setup 配置 / Optional AI proofreading; configure with course2mdke llm setup
 enabled = false
 #base_url = "https://api.deepseek.com/v1"
 #api_key = ""
@@ -363,6 +384,7 @@ pub fn print_effective(cfg: &ConfigFile) {
             .unwrap_or_else(|| "(系统缓存 / platform cache)".into())
     );
     println!("  keep_video     : {}", d.keep_video.unwrap_or(false));
+    println!("  text_only      : {}", d.text_only.unwrap_or(false));
     println!("  no_download    : {}", d.no_download.unwrap_or(false));
     println!(
         "  resume         : {}",

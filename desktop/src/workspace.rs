@@ -59,6 +59,7 @@ pub enum Override {
     Vision,
     KeepVideo,
     Formats,
+    TextOnly,
 }
 
 /// The single current input form. Its serialized type/field names are retained
@@ -171,6 +172,9 @@ impl Draft {
         self.base_config = None;
         if !self.overrides.contains(&Override::KeepVideo) {
             v.keep_video = defaults.keep_video;
+        }
+        if !self.overrides.contains(&Override::TextOnly) {
+            v.text_only = defaults.text_only;
         }
         if !self.overrides.contains(&Override::Formats) {
             v.formats = defaults.formats;
@@ -459,6 +463,8 @@ pub struct State {
     pub reader_sources: BTreeMap<String, PathBuf>,
     pub collapsed: BTreeSet<String>,
     pub storage_backups: Vec<crate::storage::BackupRecord>,
+    #[serde(default)]
+    pub subscriptions: Vec<crate::subscriptions::Subscription>,
 }
 
 impl State {
@@ -482,6 +488,7 @@ impl State {
             reader_sources: BTreeMap::new(),
             collapsed: BTreeSet::new(),
             storage_backups: Vec::new(),
+            subscriptions: Vec::new(),
         }
     }
 
@@ -536,10 +543,47 @@ impl State {
     pub fn task_mut(&mut self, id: &str) -> Option<&mut TaskRecord> {
         self.tasks.iter_mut().find(|t| t.id == id)
     }
+    /// Follow-up work on an existing note runs before new videos: it only
+    /// completes a readable result and needs no download or recognition.
     pub fn next_task(&self) -> Option<&TaskRecord> {
-        self.tasks.iter().find(|t| {
+        let runnable = |t: &&TaskRecord| {
             t.state == TaskState::Queued && t.intent == Intent::Run && t.handled_by.is_none()
-        })
+        };
+        let reprocess = |t: &&TaskRecord| {
+            matches!(
+                t.plan.operation,
+                course2md::execution::Operation::Reprocess { .. }
+            )
+        };
+        self.tasks
+            .iter()
+            .filter(runnable)
+            .find(reprocess)
+            .or_else(|| self.tasks.iter().find(runnable))
+    }
+
+    /// Queue every listed note for its unfinished AI parts. Tasks that cannot
+    /// be resubmitted are skipped and reported; the others still go ahead.
+    pub fn reprocess_ai_parts(&mut self, ids: &[String]) -> (Vec<String>, Vec<String>) {
+        let mut queued = Vec::new();
+        let mut skipped = Vec::new();
+        for id in ids {
+            let components: Vec<String> = self
+                .task(id)
+                .map(|task| {
+                    ["proofreading", "translation", "summary"]
+                        .into_iter()
+                        .filter(|part| task.outcomes.get(*part).is_some_and(failed_outcome))
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            match self.reprocess(id, components, Vec::new()) {
+                Ok(next) => queued.push(next),
+                Err(error) => skipped.push(format!("{id}: {error:#}")),
+            }
+        }
+        (queued, skipped)
     }
 
     /// Replace the current input; submitted task plans stay frozen.
@@ -2082,6 +2126,25 @@ mod tests {
     }
 
     #[test]
+    fn text_only_follows_defaults_until_the_input_chooses_otherwise() {
+        let mut draft = Draft::new(true, "library".into(), ConversionOptions::default());
+        let defaults = ConversionOptions {
+            text_only: true,
+            ..Default::default()
+        };
+        draft.inherit(&defaults);
+        assert!(draft.options.text_only);
+        let mut config = ConfigFile::default();
+        draft.options.apply_to(&mut config);
+        assert_eq!(config.defaults.text_only, Some(true));
+
+        draft.options.text_only = false;
+        draft.overrides.insert(Override::TextOnly);
+        draft.inherit(&defaults);
+        assert!(!draft.options.text_only);
+    }
+
+    #[test]
     fn a_second_video_uses_defaults_without_mutating_the_submitted_plan() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = test_workspace(dir.path());
@@ -3447,6 +3510,28 @@ mod tests {
         let recovered = test_workspace(dir.path());
         assert_eq!(recovered.state.task(&id).unwrap().state, TaskState::Paused);
         assert!(recovered.state.next_task().is_none());
+    }
+
+    #[test]
+    fn follow_up_work_runs_before_new_videos() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = test_workspace(dir.path());
+        let first = ws
+            .state
+            .enqueue(plan(&ws.state.default_library), None)
+            .unwrap()
+            .0;
+        let mut repair = plan(&ws.state.default_library);
+        repair.source_id = "video-b".into();
+        repair.operation = course2md::execution::Operation::Reprocess {
+            base_version_dir: dir.path().join("version"),
+            components: vec!["summary".into()],
+            prior_work_dir: None,
+        };
+        let repair = ws.state.enqueue(repair, None).unwrap().0;
+        assert_eq!(ws.state.next_task().unwrap().id, repair);
+        ws.state.task_mut(&repair).unwrap().state = TaskState::Complete;
+        assert_eq!(ws.state.next_task().unwrap().id, first);
     }
 
     #[test]

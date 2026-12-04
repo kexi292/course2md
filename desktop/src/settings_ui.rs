@@ -428,8 +428,15 @@ fn settings_tab_label(index: usize) -> &'static str {
     ["生成笔记", "服务与账号", "存储", "应用", "外观"][index.min(4)]
 }
 
+fn checked_at(seconds: u64) -> String {
+    chrono::DateTime::from_timestamp(seconds as i64, 0)
+        .map(|at| at.with_timezone(&chrono::Local).format("%m月%d日 %H:%M").to_string())
+        .unwrap_or_default()
+}
+
 fn group(id: &'static str, title: &'static str) -> Div {
     let icon = match id {
+        "subscription-settings" => icons::schedule(),
         "language-settings" => icons::subtitles(),
         "asr-default-settings" | "speech-services-heading" => icons::microphone(),
         "ai-default-settings" | "ai-services-heading" => icons::science(),
@@ -1398,6 +1405,7 @@ impl Desktop {
             .child(recognition)
             .child(note_content)
             .child(ai)
+            .when_some(self.subscription_settings(cx), |page, group| page.child(group))
             .child(
                 group("export-default-settings", "导出与离线保存")
                     .child(settings_row(
@@ -1443,6 +1451,20 @@ impl Desktop {
                                 .on_click(cx.listener(|this, enabled, _, cx| {
                                     let mut next = this.generation_edit_base();
                                     next.options.keep_video = Some(*enabled);
+                                    this.commit_generation(next, cx);
+                                })),
+                        ),
+                    )
+                    .child(
+                        self.setting_preference(
+                            icons::article(),
+                            "仅文字稿",
+                            "不下载视频、不截图。有字幕时只取字幕，否则只下载音频识别，可节省大部分流量。",
+                            Switch::new("default-text-only")
+                                .checked(value.options.text_only.unwrap_or(false))
+                                .on_click(cx.listener(|this, enabled, _, cx| {
+                                    let mut next = this.generation_edit_base();
+                                    next.options.text_only = Some(*enabled);
                                     this.commit_generation(next, cx);
                                 })),
                         ),
@@ -4238,6 +4260,56 @@ impl Desktop {
         }
         view
     }
+    /// Followed channels, shown only once there is one: subscribing happens where
+    /// the channel's videos are listed, so this group is for review and removal.
+    fn subscription_settings(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let subscriptions = &self.workspace.as_ref()?.state.subscriptions;
+        if subscriptions.is_empty() {
+            return None;
+        }
+        let mut view = group("subscription-settings", "频道订阅").child(theme::supporting_info(
+            "subscription-policy",
+            "应用打开时每天检查一次，新视频按订阅时的设置加入队列。",
+        ));
+        for (index, sub) in subscriptions.iter().enumerate() {
+            let checking = self.subscription_check.as_deref() == Some(sub.id.as_str());
+            let status = if checking {
+                "正在检查…".to_owned()
+            } else {
+                match (sub.last_checked, &sub.last_error) {
+                    (None, _) => "尚未检查；订阅时已有的视频都视为已处理".to_owned(),
+                    (Some(at), Some(_)) => format!("{} 检查失败，明天会再试", checked_at(at)),
+                    (Some(at), None) if sub.last_added > 0 => {
+                        format!("{} 检查，新加入 {} 个视频", checked_at(at), sub.last_added)
+                    }
+                    (Some(at), None) => format!("{} 检查，没有新视频", checked_at(at)),
+                }
+            };
+            let check_id = sub.id.clone();
+            let remove_id = sub.id.clone();
+            view = view.child(
+                v_flex().w_full().min_w_0().gap_3().p_4()
+                    .bg(color(SURFACE)).border_1().border_color(color(CARD_LINE)).rounded(RADIUS_CARD)
+                    .child(semantic_label(("subscription-name", index), sub.name.clone(), icons::schedule()).min_w_0())
+                    .child(text(("subscription-input", index), sub.input.clone()).w_full().min_w_0().whitespace_normal().text_size(TEXT_AUX).text_color(color(MUTED)))
+                    .child(text(("subscription-status", index), status).text_size(TEXT_AUX).text_color(color(MUTED)))
+                    .when_some(sub.last_error.clone().filter(|_| !checking), |card, error| {
+                        card.child(text(("subscription-error", index), error).w_full().min_w_0().whitespace_normal().text_size(TEXT_AUX).text_color(color(DANGER)))
+                    })
+                    .child(
+                        h_flex().w_full().min_w_0().gap_2().justify_end().flex_wrap()
+                            .child(quiet(("check-subscription", index)).icon(icons::refresh()).label("立即检查")
+                                .loading(checking)
+                                .disabled(self.subscription_check.is_some() || self.queue_held)
+                                .on_click(cx.listener(move |this, _, _, cx| this.check_subscription_now(&check_id, cx))))
+                            .child(quiet(("remove-subscription", index)).icon(icons::delete()).label("取消订阅")
+                                .on_click(cx.listener(move |this, _, _, cx| this.remove_subscription(&remove_id, cx)))),
+                    ),
+            );
+        }
+        Some(view)
+    }
+
     fn storage_settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut view = v_flex().w_full().min_w_0().flex_shrink_0().gap_6().child(
             h_flex()
@@ -4572,7 +4644,7 @@ impl Desktop {
                             .label("下载安装包")
                             .self_start()
                             .on_click(|_, _, cx| {
-                                cx.open_url("https://github.com/mizorewww/course2md/releases")
+                                cx.open_url("https://github.com/kexi292/course2md/releases")
                             }),
                     );
             }

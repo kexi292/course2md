@@ -361,7 +361,7 @@ impl Render for Desktop {
                                         .gap_2()
                                         .items_center()
                                         .child(icons::book_open().size_4().text_color(color(GRAY)))
-                                        .child("course2md"),
+                                        .child("course2mdke"),
                                 ),
                         )
                         .child(content),

@@ -129,27 +129,27 @@ def main():
         run("cargo", "build", "--manifest-path", str(ROOT / "Cargo.toml"), *flags)
     version = tomllib.loads((PROJECT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
     suffix = ".exe" if system == "Windows" else ""
-    package_name = f"course2md-desktop-{system.lower()}-{platform.machine()}"
+    package_name = f"course2mdke-desktop-{system.lower()}-{platform.machine()}"
     base = ROOT / "target" / "packages" / package_name
     if base.exists():
         shutil.rmtree(base)
     base.mkdir(parents=True, exist_ok=True)
     if system == "Darwin":
-        bundle = base / "course2md.app"
+        bundle = base / "course2mdke.app"
         binaries = bundle / "Contents/MacOS"
         resources = bundle / "Contents/Resources"
         binaries.mkdir(parents=True, exist_ok=True)
         resources.mkdir(parents=True, exist_ok=True)
         with (bundle / "Contents/Info.plist").open("wb") as stream:
             plistlib.dump({
-                "CFBundleName": "course2md", "CFBundleDisplayName": "course2md",
-                "CFBundleIdentifier": "dev.course2md.desktop",
-                "CFBundleExecutable": "course2md-desktop", "CFBundlePackageType": "APPL",
+                "CFBundleName": "course2mdke", "CFBundleDisplayName": "course2mdke",
+                "CFBundleIdentifier": "dev.course2mdke.desktop",
+                "CFBundleExecutable": "course2mdke-desktop", "CFBundlePackageType": "APPL",
                 **macos_versions(version),
                 "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",
-                "LSMinimumSystemVersion": "15.0", "CFBundleIconFile": "course2md.icns",
+                "LSMinimumSystemVersion": "15.0", "CFBundleIconFile": "course2mdke.icns",
             }, stream)
-        shutil.copy2(ROOT / "assets/icon.icns", resources / "course2md.icns")
+        shutil.copy2(ROOT / "assets/icon.icns", resources / "course2mdke.icns")
         # MLX first searches beside the executable for mlx.metallib. Keeping
         # that layout avoids changing the CLI's working directory and breaking
         # user-supplied relative source, output, and model paths.
@@ -162,15 +162,15 @@ def main():
     else:
         binaries = base
         if system == "Linux":
-            (base / "course2md.desktop").write_text(
-                "[Desktop Entry]\nType=Application\nName=course2md\nComment=Turn courses into illustrated notes\n"
-                "Exec=course2md-desktop\nIcon=course2md\nTerminal=false\nCategories=Education;AudioVideo;\n")
-            shutil.copy2(ROOT / "assets/icon.png", base / "course2md.png")
-    shutil.copy2(PROJECT / "target" / profile / f"course2md{suffix}", binaries / f"course2md{suffix}")
-    shutil.copy2(ROOT / "target" / profile / f"course2md-desktop{suffix}", binaries / f"course2md-desktop{suffix}")
+            (base / "course2mdke.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nName=course2mdke\nComment=Turn courses into illustrated notes\n"
+                "Exec=course2mdke-desktop\nIcon=course2mdke\nTerminal=false\nCategories=Education;AudioVideo;\n")
+            shutil.copy2(ROOT / "assets/icon.png", base / "course2mdke.png")
+    shutil.copy2(PROJECT / "target" / profile / f"course2mdke{suffix}", binaries / f"course2mdke{suffix}")
+    shutil.copy2(ROOT / "target" / profile / f"course2mdke-desktop{suffix}", binaries / f"course2mdke-desktop{suffix}")
     if system == "Windows":
         bundle_ytdlp(binaries / "yt-dlp.exe", required=not args.debug)
-        verify_windows_icon(binaries / "course2md-desktop.exe")
+        verify_windows_icon(binaries / "course2mdke-desktop.exe")
     shutil.copy2(PROJECT / "LICENSE", base / "LICENSE")
     shutil.copy2(ROOT / "assets/material/LICENSE", base / "LICENSE-material-icons")
     shutil.copytree(ROOT / "assets/themes/licenses", base / "design-licenses", dirs_exist_ok=True)
@@ -187,8 +187,8 @@ def main():
         signing = ["--force", "--sign", identity]
         if identity != "-":
             signing.extend(["--options", "runtime", "--timestamp"])
-        run("codesign", *signing, str(binaries / "course2md"))
-        run("codesign", *signing, str(binaries / "course2md-desktop"))
+        run("codesign", *signing, str(binaries / "course2mdke"))
+        run("codesign", *signing, str(binaries / "course2mdke-desktop"))
         run("codesign", *signing, str(bundle))
         run("codesign", "--verify", "--deep", "--strict", str(bundle))
         notarization = [os.environ.get(key) for key in ("APPLE_API_KEY_PATH", "APPLE_API_KEY_ID", "APPLE_API_ISSUER")]
@@ -204,7 +204,7 @@ def main():
                 "--key-id", notarization[1], "--issuer", notarization[2], "--wait")
             run("xcrun", "stapler", "staple", str(bundle))
             upload.unlink()
-        dmg = base.parent / f"course2md-gui-macos-{platform.machine()}.dmg"
+        dmg = base.parent / f"course2mdke-gui-macos-{platform.machine()}.dmg"
         if dmg.exists():
             dmg.unlink()
         build_install_dmg(bundle, dmg)

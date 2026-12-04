@@ -1,5 +1,5 @@
 //! 环境体检：一次性报告依赖工具、平台后端可用性、配置与模型缓存状态。
-//! 用户报 issue 时附上 `course2md doctor` 输出即可定位大多数环境问题。
+//! 用户报 issue 时附上 `course2mdke doctor` 输出即可定位大多数环境问题。
 
 use crate::config::AsrProvider;
 use anyhow::Result;
@@ -33,7 +33,7 @@ fn check(line: &mut Vec<String>, ok: bool, name: &str, detail: &str) {
 
 pub fn run() -> Result<()> {
     let mut out = vec![format!(
-        "course2md {} ({}/{})",
+        "course2mdke {} ({}/{})",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH
@@ -83,7 +83,7 @@ pub fn run() -> Result<()> {
                 "  Apple 原生后端可用 / Apple native backend available",
             );
         } else {
-            out.push("! coreml  缺少 Metal 着色器资源，请重新安装 / Metal shader resources missing; reinstall course2md".into());
+            out.push("! coreml  缺少 Metal 着色器资源，请重新安装 / Metal shader resources missing; reinstall course2mdke".into());
         }
     }
     #[cfg(not(apple_native))]
@@ -129,7 +129,7 @@ pub fn run() -> Result<()> {
                     "- config  使用内置默认值 / Using built-in defaults: {}",
                     path.display()
                 ));
-                out.push("  可选配置 / Optional setup: course2md config init".into());
+                out.push("  可选配置 / Optional setup: course2mdke config init".into());
             }
             // Validate the same merged defaults as conversion, without requiring a source or network.
             match crate::options::resolve(String::new(), &crate::cli::RunOpts::default(), cfg)
@@ -154,7 +154,7 @@ pub fn run() -> Result<()> {
                     "- gpu/cpu models  未下载或不完整 / Missing or incomplete: {}",
                     root.display()
                 ));
-                out.push(format!("  仅 gpu/cpu 需要；下载约 2.4GB / Only needed for gpu/cpu (~2.4GB): course2md models download --dir {:?}", root));
+                out.push(format!("  仅 gpu/cpu 需要；下载约 2.4GB / Only needed for gpu/cpu (~2.4GB): course2mdke models download --dir {:?}", root));
             }
             let key = !cfg.asr_api.api_key.trim().is_empty()
                 || crate::config::asr_api_key_from_env_for(cfg.asr_api.mode).is_some();

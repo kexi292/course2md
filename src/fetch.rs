@@ -39,6 +39,7 @@ fn is_deterministic_download_error(error_text: &str) -> bool {
     ]
     .iter()
     .any(|needle| lower.contains(needle))
+        || crate::auth::is_youtube_bot_check(error_text)
 }
 
 /// yt-dlp 命令收尾：`--` 分隔符保证 URL 不被当作选项解析。
@@ -159,6 +160,8 @@ struct ExtractorInfo {
     #[serde(default)]
     automatic_captions: Option<OrderedTracks>,
     #[serde(default)]
+    availability: Option<String>,
+    #[serde(default)]
     entries: Option<Vec<Option<ExtractorInfo>>>,
 }
 
@@ -193,6 +196,27 @@ fn concrete_url(info: &ExtractorInfo) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A YouTube channel home page resolves to one nested playlist per tab. Expand the
+/// video and live tabs in place; Shorts are fragments rather than course material.
+fn channel_tab_entries(entries: Vec<Option<ExtractorInfo>>) -> Vec<Option<ExtractorInfo>> {
+    let mut flattened = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match entry {
+            Some(tab) if extractor_name(&tab) == "youtube:tab" && tab.entries.is_some() => {
+                let is_shorts = tab
+                    .webpage_url
+                    .as_deref()
+                    .is_some_and(|url| url.trim_end_matches('/').ends_with("/shorts"));
+                if !is_shorts {
+                    flattened.extend(tab.entries.unwrap_or_default());
+                }
+            }
+            entry => flattened.push(entry),
+        }
+    }
+    flattened
+}
+
 /// Parse one metadata response from a subtitle-enabled, flat-playlist extraction.
 /// Successful extraction can still contain explicit subtitle permission warnings.
 pub fn parse_online_probe(bytes: &[u8], input: &str, diagnostics: &str) -> Result<OnlineProbe> {
@@ -207,7 +231,7 @@ pub fn parse_online_probe(bytes: &[u8], input: &str, diagnostics: &str) -> Resul
     if info.kind == "playlist" || info.entries.is_some() {
         let mut candidates = Vec::new();
         let mut unavailable_entries = 0;
-        for entry in info.entries.unwrap_or_default() {
+        for entry in channel_tab_entries(info.entries.unwrap_or_default()) {
             let Some(entry) = entry else {
                 unavailable_entries += 1;
                 continue;
@@ -216,7 +240,9 @@ pub fn parse_online_probe(bytes: &[u8], input: &str, diagnostics: &str) -> Resul
                 unavailable_entries += 1;
                 continue;
             };
-            if matches!(entry.kind.as_str(), "playlist" | "multi_video") || entry.entries.is_some()
+            if matches!(entry.kind.as_str(), "playlist" | "multi_video")
+                || entry.entries.is_some()
+                || entry.availability.as_deref() == Some("subscriber_only")
             {
                 unavailable_entries += 1;
                 continue;
@@ -842,6 +868,25 @@ pub fn sidecar_subtitle(video: &Path) -> Option<SubtitleFetch> {
 
 /// 下载视频到 `dest`（默认 1080p 上限，mp4 合并）；调用方须先校验或归档旧文件。
 pub async fn download(url: &str, dest: &Path, max_height: u32, verbose: bool) -> Result<()> {
+    let format = format!("bv*[height<={max_height}]+ba/b[height<={max_height}]/b");
+    download_format(url, dest, &format, &dest.with_extension("mp4.part"), verbose).await
+}
+
+/// 仅文字稿只需要声音：只下载音轨，没有独立音轨时退回体积最小的整体文件。
+pub async fn download_audio(url: &str, dest: &Path, verbose: bool) -> Result<()> {
+    // yt-dlp strips a trailing .part from single-stream names, then its m4a fixup
+    // looks for the original name; keep the temporary name free of that suffix.
+    download_format(url, dest, "ba[ext=m4a]/ba/w", &dest.with_extension("download.m4a"), verbose)
+        .await
+}
+
+async fn download_format(
+    url: &str,
+    dest: &Path,
+    fmt: &str,
+    tmp: &Path,
+    verbose: bool,
+) -> Result<()> {
     ensure!(
         !dest.exists(),
         "视频位置已有未校验的文件 / An unverified file already exists at the video location"
@@ -849,7 +894,7 @@ pub async fn download(url: &str, dest: &Path, max_height: u32, verbose: bool) ->
     if let Some(p) = dest.parent() {
         tokio::fs::create_dir_all(p).await?;
     }
-    let tmp: PathBuf = dest.with_extension("mp4.part");
+    let tmp = tmp.to_path_buf();
     // 瞬时网络错误由外层循环重试（共 DOWNLOAD_ATTEMPTS 次）；412 走专用退避；
     // 确定性错误（4xx/私有视频等）立即返回；每轮都可被任务控制文件中止。
     let mut last_err = None;
@@ -867,10 +912,9 @@ pub async fn download(url: &str, dest: &Path, max_height: u32, verbose: bool) ->
         }
         let mut cmd = Command::new(crate::ytdlp::program());
         let _cookies = crate::auth::configure_ytdlp(cmd.as_std_mut(), url)?;
-        let fmt = format!("bv*[height<={max_height}]+ba/b[height<={max_height}]/b");
         ytdlp_base(&mut cmd).args([
             "-f",
-            &fmt,
+            fmt,
             "-S",
             "ext:mp4:m4a",
             "--merge-output-format",
@@ -891,7 +935,9 @@ pub async fn download(url: &str, dest: &Path, max_height: u32, verbose: bool) ->
         }
         let outcome = tokio::select! {
             status = run_download(ytdlp_url(&mut cmd, url)) => {
-                status.map_err(|e| crate::auth::with_bilibili_login_tip(url, e))
+                status.map_err(|e| crate::auth::with_youtube_login_tip(
+                    crate::auth::with_bilibili_login_tip(url, e),
+                ))
             }
             // 取消/暂停：drop run_download 分支即 kill_on_drop 终止当前 yt-dlp
             e = watch_control() => return Err(e),
@@ -964,7 +1010,7 @@ pub fn bilibili_retry_delay(stderr: &str, retries: usize) -> Option<std::time::D
         .map(std::time::Duration::from_secs)
 }
 
-pub const BILIBILI_412_HINT: &str = "Bilibili 暂时限制了请求（HTTP 412）。请稍后重试；若持续失败，请运行 course2md --login bilibili 登录或重新登录，更新 yt-dlp，并确认该链接能在浏览器播放，也可以导入已下载的本地视频。 / Bilibili is rate-limiting requests (HTTP 412). Retry later; if it keeps failing, run course2md --login bilibili to log in again, update yt-dlp, and confirm the link plays in a browser, or import a downloaded local video.";
+pub const BILIBILI_412_HINT: &str = "Bilibili 暂时限制了请求（HTTP 412）。请稍后重试；若持续失败，请运行 course2mdke --login bilibili 登录或重新登录，更新 yt-dlp，并确认该链接能在浏览器播放，也可以导入已下载的本地视频。 / Bilibili is rate-limiting requests (HTTP 412). Retry later; if it keeps failing, run course2mdke --login bilibili to log in again, update yt-dlp, and confirm the link plays in a browser, or import a downloaded local video.";
 
 #[cfg(all(test, unix))]
 async fn run(cmd: &mut Command) -> Result<String> {
@@ -1103,6 +1149,7 @@ mod tests {
             "HTTP Error 403: Forbidden",
             "ERROR: Unsupported URL: https://example.com/x",
             "ERROR: Private video. Use --cookies for authentication",
+            "ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies-from-browser",
         ] {
             assert!(is_deterministic_download_error(text), "{text}");
         }
@@ -1113,6 +1160,40 @@ mod tests {
         ] {
             assert!(!is_deterministic_download_error(text), "{text}");
         }
+    }
+
+    #[test]
+    fn channel_home_expands_video_and_live_tabs() {
+        let result = parse_online_probe(
+            br#"{"_type":"playlist","title":"Channel","entries":[
+                {"_type":"playlist","extractor":"youtube:tab","webpage_url":"https://www.youtube.com/@c/videos","entries":[
+                    {"_type":"url","ie_key":"Youtube","id":"aaaaaaaaaaa","url":"https://www.youtube.com/watch?v=aaaaaaaaaaa","title":"A"},
+                    {"_type":"url","ie_key":"Youtube","id":"bbbbbbbbbbb","url":"https://www.youtube.com/watch?v=bbbbbbbbbbb","title":"B","availability":"subscriber_only"}]},
+                {"_type":"playlist","extractor":"youtube:tab","webpage_url":"https://www.youtube.com/@c/streams","entries":[
+                    {"_type":"url","ie_key":"Youtube","id":"ccccccccccc","url":"https://www.youtube.com/watch?v=ccccccccccc","title":"C"},
+                    {"_type":"url","ie_key":"Youtube","id":"aaaaaaaaaaa","url":"https://www.youtube.com/watch?v=aaaaaaaaaaa","title":"A"}]},
+                {"_type":"playlist","extractor":"youtube:tab","webpage_url":"https://www.youtube.com/@c/shorts","entries":[
+                    {"_type":"url","ie_key":"Youtube","id":"ddddddddddd","url":"https://www.youtube.com/shorts/ddddddddddd","title":"D"}]}]}"#,
+            "https://www.youtube.com/@c",
+            "",
+        )
+        .unwrap();
+        let OnlineProbe::Collection {
+            candidates,
+            unavailable_entries,
+            ..
+        } = result
+        else {
+            panic!("expected collection")
+        };
+        let titles: Vec<_> = candidates.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["A", "C"]);
+        assert_eq!(unavailable_entries, 1);
+        assert!(
+            candidates
+                .iter()
+                .all(|candidate| candidate.identity.is_some())
+        );
     }
 
     #[test]

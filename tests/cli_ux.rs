@@ -11,7 +11,7 @@ impl CliTest {
         }
     }
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_course2md"))
+        Command::new(env!("CARGO_BIN_EXE_course2mdke"))
             .args(args)
             .current_dir(self.dir.path())
             .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
@@ -211,7 +211,7 @@ fn generated_template_parses_and_does_not_overwrite_existing_config() {
 #[test]
 fn doctor_reports_required_failures_with_nonzero_exit() {
     let cli = CliTest::new();
-    let result = Command::new(env!("CARGO_BIN_EXE_course2md"))
+    let result = Command::new(env!("CARGO_BIN_EXE_course2mdke"))
         .arg("doctor")
         .env("PATH", "")
         .env("XDG_CONFIG_HOME", cli.dir.path().join("config"))
@@ -283,7 +283,7 @@ printf 'raw downloader stderr\n' >&2
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     for flag in ["--json", "--quiet"] {
         let output_dir = cli.dir.path().join(flag.trim_start_matches('-'));
-        let result = Command::new(env!("CARGO_BIN_EXE_course2md"))
+        let result = Command::new(env!("CARGO_BIN_EXE_course2mdke"))
             .args([
                 "https://example.test/video",
                 "--transcript-source",
@@ -338,7 +338,7 @@ printf 'raw downloader stderr\n' >&2
 fn version_flags_include_the_build_commit() {
     let cli = CliTest::new();
     let expected = format!(
-        "course2md {} ({})\n",
+        "course2mdke {} ({})\n",
         env!("CARGO_PKG_VERSION"),
         env!("COURSE2MD_COMMIT_HASH")
     );

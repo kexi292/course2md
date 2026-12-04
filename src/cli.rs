@@ -2,9 +2,9 @@ use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 pub const QUICK_START: &str = "快速开始 / Quick start:
-  course2md ./lecture.mp4
-  course2md https://www.youtube.com/watch?v=VIDEO_ID
-  course2md ./lecture.mp4 -o ./notes
+  course2mdke ./lecture.mp4
+  course2mdke https://www.youtube.com/watch?v=VIDEO_ID
+  course2mdke ./lecture.mp4 -o ./notes
 
 转写方式 / Transcripts:
   默认优先使用平台字幕，无字幕时使用语音识别。
@@ -13,12 +13,12 @@ pub const QUICK_START: &str = "快速开始 / Quick start:
   --transcript-source asr       强制语音识别 / Speech recognition only
 
 下一步 / Next steps:
-  course2md --login bilibili    扫码登录 / Log in with a QR code
-  course2md --logout bilibili   清除登录 / Remove saved login
-  course2md doctor              检查依赖与配置 / Check dependencies and settings
-  course2md config init         生成配置模板 / Create a configuration template
-  course2md llm setup           配置可选的 AI 润色 / Set up optional AI proofreading
-  course2md summarize ./notes   为已有笔记生成总结 / Summarize existing notes
+  course2mdke --login bilibili    扫码登录 / Log in with a QR code
+  course2mdke --logout bilibili   清除登录 / Remove saved login
+  course2mdke doctor              检查依赖与配置 / Check dependencies and settings
+  course2mdke config init         生成配置模板 / Create a configuration template
+  course2mdke llm setup           配置可选的 AI 润色 / Set up optional AI proofreading
+  course2mdke summarize ./notes   为已有笔记生成总结 / Summarize existing notes
 
 交互终端首次转换会引导配置；脚本请显式传入所需参数。
 First conversion in a terminal offers setup; scripts should pass options explicitly.
@@ -27,7 +27,7 @@ First conversion in a terminal offers setup; scripts should pass options explici
 
 #[derive(Parser)]
 #[command(
-    name = "course2md",
+    name = "course2mdke",
     version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("COURSE2MD_COMMIT_HASH"), ")"),
     about = "将课程视频转换为图文笔记 / Turn course videos into illustrated notes",
     args_conflicts_with_subcommands = true,
@@ -179,6 +179,11 @@ pub struct RunOpts {
     #[arg(long, conflicts_with = "keep_video")]
     #[arg(help_heading = "输入与输出 / Input and output")]
     pub no_keep_video: bool,
+
+    /// 仅生成文字稿：不下载视频、不截图；有字幕只用字幕，否则只下载音频 / Text only: no video or screenshots; use subtitles, otherwise download audio only
+    #[arg(long)]
+    #[arg(help_heading = "输入与输出 / Input and output")]
+    pub text_only: bool,
 
     /// 复用输出目录中已有的 media.mp4 / Reuse media.mp4 already in the output directory
     #[arg(long)]
