@@ -373,6 +373,8 @@ struct Desktop {
     /// YouTube asked to confirm the user is not a bot; starting more tasks would only
     /// extend the block. Held until the user resumes a task.
     queue_held: bool,
+    /// Which part of the task list is shown; finished work stays out of the way.
+    task_filter: task_ui::TaskFilter,
     task_status: String,
     task_error: Option<String>,
     progress: BTreeMap<String, activity::Activity>,
@@ -776,6 +778,7 @@ impl Desktop {
             closing: false,
             start_pending: false,
             queue_held: false,
+            task_filter: Default::default(),
             task_error: None,
             task_status: String::new(),
             progress: BTreeMap::new(),

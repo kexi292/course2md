@@ -16,8 +16,8 @@ use std::rc::Rc;
 enum QueueItem {
     Unavailable,
     Empty,
+    FilterEmpty(TaskFilter),
     GroupLabel { group: TaskGroup, count: usize },
-    HistoryToggle { count: usize, open: Entity<bool> },
     Task(usize),
 }
 
@@ -29,7 +29,7 @@ impl QueueItem {
             QueueItem::Unavailable => "unavailable".to_owned(),
             QueueItem::Empty => "empty".to_owned(),
             QueueItem::GroupLabel { group, .. } => format!("group-{group:?}"),
-            QueueItem::HistoryToggle { .. } => "history-toggle".to_owned(),
+            QueueItem::FilterEmpty(filter) => format!("filter-empty-{}", filter.value()),
             QueueItem::Task(index) => format!("task-{}", tasks[*index].id),
         }
     }
@@ -60,6 +60,84 @@ impl TaskGroup {
     }
 }
 
+/// The task page shows one part of the list at a time. Finished notes live in
+/// 我的笔记, so they are kept out of the default view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TaskFilter {
+    #[default]
+    Active,
+    Attention,
+    Queued,
+    Finished,
+}
+
+impl TaskFilter {
+    const ALL: [Self; 4] = [Self::Active, Self::Attention, Self::Queued, Self::Finished];
+
+    fn value(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Attention => "attention",
+            Self::Queued => "queued",
+            Self::Finished => "finished",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Active => "未完成",
+            Self::Attention => "需要处理",
+            Self::Queued => "排队中",
+            Self::Finished => "已完成",
+        }
+    }
+
+    fn includes(self, task: &TaskRecord) -> bool {
+        let group = task_group(task);
+        match self {
+            Self::Active => matches!(group, TaskGroup::Attention | TaskGroup::Processing),
+            Self::Attention => group == TaskGroup::Attention,
+            Self::Queued => group == TaskGroup::Processing,
+            Self::Finished => matches!(group, TaskGroup::Finished | TaskGroup::History),
+        }
+    }
+}
+
+/// Order within a view: the running task first, then the queue in the order it
+/// will actually run, then everything else newest first.
+fn task_order(tasks: &[TaskRecord], next: Option<&str>) -> Vec<usize> {
+    let rank = |task: &TaskRecord| match task.state {
+        TaskState::Running | TaskState::Pausing => 0,
+        _ if Some(task.id.as_str()) == next => 1,
+        TaskState::Queued => 2,
+        _ => 3,
+    };
+    let mut order: Vec<usize> = (0..tasks.len()).collect();
+    order.sort_by_key(|&i| {
+        let task = &tasks[i];
+        let queued = task.state == TaskState::Queued;
+        (
+            // What is moving now comes first; decisions follow.
+            match task_group(task) {
+                TaskGroup::Processing => 0,
+                TaskGroup::Attention => 1,
+                TaskGroup::Finished => 2,
+                TaskGroup::History => 3,
+            },
+            rank(task),
+            // Follow-up work on existing notes runs before new videos.
+            queued
+                && !matches!(
+                    task.plan.operation,
+                    course2md::execution::Operation::Reprocess { .. }
+                ),
+            // Queued work runs in record order, matching next_task.
+            if queued { i as u64 } else { u64::MAX - task.created },
+        )
+    });
+    order
+}
+
 fn task_group(task: &TaskRecord) -> TaskGroup {
     if task.handled_by.is_some() {
         TaskGroup::History
@@ -84,6 +162,32 @@ fn resumable_task_ids(tasks: &[TaskRecord]) -> Vec<String> {
             task.handled_by.is_none()
                 && matches!(task.state, TaskState::Paused | TaskState::NeedsAttention)
                 && !task.blocked.iter().any(|b| b.reason == "uncertain")
+        })
+        .map(|task| task.id.clone())
+        .collect()
+}
+
+/// Saved notes whose AI parts failed for a reason a plain resend can fix.
+/// Service configuration problems and unconfirmed requests keep their own
+/// per-task decisions.
+fn ai_retry_task_ids(tasks: &[TaskRecord]) -> Vec<String> {
+    tasks
+        .iter()
+        .filter(|task| {
+            task.handled_by.is_none()
+                && task.state == TaskState::Partial
+                && task.artifact.is_some()
+                && !task.blocked.iter().any(|b| b.reason == "uncertain")
+                && !task_requires_service_repair(task)
+                && ["proofreading", "translation", "summary"].iter().any(|part| {
+                    matches!(
+                        task.outcomes
+                            .get(*part)
+                            .and_then(|outcome| outcome.get("status"))
+                            .and_then(|status| status.as_str()),
+                        Some("failed" | "partial")
+                    )
+                })
         })
         .map(|task| task.id.clone())
         .collect()
@@ -2248,6 +2352,37 @@ impl Desktop {
         }
     }
 
+    /// Queue the unfinished AI parts of every eligible note ahead of new videos.
+    pub fn retry_all_ai_parts(&mut self, cx: &mut Context<Self>) {
+        let Some(workspace) = &mut self.workspace else {
+            return;
+        };
+        let ids = ai_retry_task_ids(&workspace.state.tasks);
+        let selected = workspace.state.selected_task.clone();
+        let result = workspace.transaction(|state| {
+            let outcome = state.reprocess_ai_parts(&ids);
+            // Bulk work must not move the person's current selection.
+            state.selected_task = selected;
+            Ok(outcome)
+        });
+        match result {
+            Ok((queued, skipped)) => {
+                self.message = Some(if skipped.is_empty() {
+                    format!("已安排 {} 个笔记补做 AI，会先于新视频处理。", queued.len())
+                } else {
+                    format!(
+                        "已安排 {} 个笔记补做 AI，{} 个无法补做，可在任务详情中查看。",
+                        queued.len(),
+                        skipped.len()
+                    )
+                });
+                self.start_next_task(cx);
+            }
+            Err(error) => self.workspace_error = Some(format!("补做任务尚未建立：{error:#}")),
+        }
+        cx.notify();
+    }
+
     pub fn select_task(&mut self, id: &str, cx: &mut Context<Self>) {
         let previous = self
             .workspace
@@ -2896,28 +3031,25 @@ impl Desktop {
             }
             Some(workspace) => {
                 tasks = workspace.state.tasks.clone();
-                tasks.sort_by_key(|task| (task_group(task), std::cmp::Reverse(task.created)));
-                let history_open = window.use_keyed_state("task-history-open", cx, |_, _| false);
+                let next = workspace.state.next_task().map(|task| task.id.clone());
+                let filter = self.task_filter;
+                let shown: Vec<usize> = task_order(&tasks, next.as_deref())
+                    .into_iter()
+                    .filter(|&i| filter.includes(&tasks[i]))
+                    .collect();
+                if shown.is_empty() {
+                    items.push(QueueItem::FilterEmpty(filter));
+                }
                 let mut previous_group = None;
-                for (index, task) in tasks.iter().enumerate() {
-                    let group = task_group(task);
-                    if previous_group != Some(group) {
+                for &index in &shown {
+                    let group = task_group(&tasks[index]);
+                    if filter == TaskFilter::Active && previous_group != Some(group) {
                         previous_group = Some(group);
-                        let count = tasks
+                        let count = shown
                             .iter()
-                            .filter(|task| task_group(task) == group)
+                            .filter(|&&i| task_group(&tasks[i]) == group)
                             .count();
-                        items.push(if group == TaskGroup::History {
-                            QueueItem::HistoryToggle {
-                                count,
-                                open: history_open.clone(),
-                            }
-                        } else {
-                            QueueItem::GroupLabel { group, count }
-                        });
-                    }
-                    if group == TaskGroup::History && !*history_open.read(cx) {
-                        continue;
+                        items.push(QueueItem::GroupLabel { group, count });
                     }
                     items.push(QueueItem::Task(index));
                 }
@@ -2936,13 +3068,15 @@ impl Desktop {
             self.queue_rem = rem;
         }
         let header = (!tasks.is_empty()).then(|| {
-            let current_count = tasks
-                .iter()
-                .filter(|task| task.handled_by.is_none())
-                .count();
-            let pending = actionable_task_count(&tasks);
+            let counts = TaskFilter::ALL.map(|filter| {
+                (
+                    filter,
+                    tasks.iter().filter(|task| filter.includes(task)).count(),
+                )
+            });
             let resumable = resumable_task_ids(&tasks).len();
-            self.queue_page_header(current_count, pending, resumable, cx)
+            let ai_retry = ai_retry_task_ids(&tasks).len();
+            self.queue_page_header(counts, resumable, ai_retry, cx)
         });
         let focus: Rc<Vec<FocusHandle>> = Rc::new(self.queue_focus.clone());
         let state = self.queue_list.clone();
@@ -2978,12 +3112,24 @@ impl Desktop {
 
     fn queue_page_header(
         &self,
-        current_count: usize,
-        pending: usize,
+        counts: [(TaskFilter, usize); 4],
         resumable: usize,
+        ai_retry: usize,
         cx: &mut Context<Self>,
     ) -> Div {
-        h_flex()
+        let count = |wanted: TaskFilter| {
+            counts
+                .iter()
+                .find(|(filter, _)| *filter == wanted)
+                .map_or(0, |(_, count)| *count)
+        };
+        let summary = format!(
+            "{} 个排队或处理中 · {} 个需要处理 · {} 个已完成",
+            count(TaskFilter::Queued),
+            count(TaskFilter::Attention),
+            count(TaskFilter::Finished)
+        );
+        let title = h_flex()
             .w_full()
             .min_w_0()
             .gap_3()
@@ -2995,25 +3141,52 @@ impl Desktop {
                 "任务",
             ))
             .child(
-                accessible_text(
-                    "tasks-page-summary",
-                    if pending == 0 {
-                        format!("{current_count} 个任务 · 全部已结束")
-                    } else {
-                        format!("{current_count} 个任务 · {pending} 个进行中或待处理")
-                    },
-                )
-                .text_sm()
-                .text_color(color(MUTED)),
+                accessible_text("tasks-page-summary", summary)
+                    .text_sm()
+                    .text_color(color(MUTED)),
             )
+            .child(div().flex_1())
+            .when(ai_retry > 0, |header| {
+                header.child(
+                    control("retry-all-ai")
+                        .icon(icons::refresh())
+                        .label(format!("全部补做 AI（{ai_retry}）"))
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_all_ai_parts(cx))),
+                )
+            })
             .when(resumable > 1, |header| {
-                header.child(div().flex_1()).child(
+                header.child(
                     control("resume-all-tasks")
                         .icon(icons::play_arrow())
                         .label(format!("全部继续（{resumable}）"))
                         .on_click(cx.listener(|this, _, _, cx| this.resume_all_tasks(cx))),
                 )
-            })
+            });
+        let filters = SingleChoiceGroup::new("task-filter", "显示的任务")
+            .options(
+                counts.map(|(filter, count)| (filter.value(), format!("{} {count}", filter.label()))),
+            )
+            .icon(TaskFilter::Active.value(), icons::task())
+            .icon(TaskFilter::Attention.value(), icons::warning())
+            .icon(TaskFilter::Queued.value(), icons::play_arrow())
+            .icon(TaskFilter::Finished.value(), icons::check_circle())
+            .selected(self.task_filter.value())
+            .on_change(cx.listener(|this, value: &SharedString, _, cx| {
+                if let Some(filter) = TaskFilter::ALL
+                    .into_iter()
+                    .find(|filter| filter.value() == value.as_ref())
+                {
+                    this.task_filter = filter;
+                    this.queue_list.scroll_to(gpui::ListOffset::default());
+                    cx.notify();
+                }
+            }));
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_3()
+            .child(title)
+            .child(div().w_full().child(filters))
     }
 
     /// One row of the virtualized queue: every row keeps the spacing the old
@@ -3079,24 +3252,27 @@ impl Desktop {
             .pt_4()
             .text_size(TEXT_TITLE)
             .into_any_element(),
-            QueueItem::HistoryToggle { count, open } => {
-                let toggle = open.clone();
-                quiet("toggle-task-history")
-                    .self_start()
-                    .icon(if *open.read(cx) {
-                        icons::chevron_up()
-                    } else {
-                        icons::chevron_down()
-                    })
-                    .label(format!("此前处理记录 · {count}"))
-                    .on_click(move |_, _, cx| {
-                        toggle.update(cx, |open, cx| {
-                            *open = !*open;
-                            cx.notify();
-                        });
-                    })
-                    .into_any_element()
-            }
+            QueueItem::FilterEmpty(filter) => v_flex()
+                .gap_3()
+                .py_12()
+                .items_center()
+                .child(icons::check_circle().size_8().text_color(color(MUTED)))
+                .child(accessible_text(
+                    SharedString::from(format!("task-filter-empty-{}", filter.value())),
+                    match filter {
+                        TaskFilter::Active => "没有未完成的任务，生成的笔记都在「我的笔记」里",
+                        TaskFilter::Attention => "没有需要处理的任务",
+                        TaskFilter::Queued => "没有排队或处理中的任务",
+                        TaskFilter::Finished => "还没有已完成的任务",
+                    },
+                ))
+                .child(
+                    outline_pill("task-filter-empty-library")
+                        .icon(icons::book_open())
+                        .label("前往我的笔记")
+                        .on_click(cx.listener(|this, _, _, cx| this.navigate(Page::Library, cx))),
+                )
+                .into_any_element(),
             QueueItem::Task(task_index) => {
                 let task = &tasks[*task_index];
                 let is_selected = self
@@ -4576,17 +4752,15 @@ mod tests {
 
     #[gpui::test]
     fn queue_item_keys_track_identity_not_content(cx: &mut gpui::TestAppContext) {
-        use gpui::AppContext as _;
-        cx.update(|cx| {
+        cx.update(|_| {
             let tasks = vec![task_record("task-a"), task_record("task-b")];
-            let open = cx.new(|_| false);
             let items = [
                 QueueItem::GroupLabel {
                     group: TaskGroup::Processing,
                     count: 1,
                 },
                 QueueItem::Task(0),
-                QueueItem::HistoryToggle { count: 1, open },
+                QueueItem::FilterEmpty(super::TaskFilter::Finished),
                 QueueItem::Task(1),
             ];
             let keys: Vec<String> = items.iter().map(|item| item.key(&tasks)).collect();
@@ -4601,6 +4775,84 @@ mod tests {
             moved.swap(0, 1);
             assert_eq!(QueueItem::Task(0).key(&moved), "task-task-b");
         });
+    }
+
+    #[test]
+    fn task_filters_keep_finished_work_out_of_the_default_view() {
+        use super::TaskFilter;
+        use crate::workspace::TaskState;
+        let mut done = task_record("done");
+        done.state = TaskState::Complete;
+        let mut partial = task_record("partial");
+        partial.state = TaskState::Partial;
+        let mut replaced = task_record("replaced");
+        replaced.state = TaskState::Partial;
+        replaced.handled_by = Some("queued".into());
+        let mut queued = task_record("queued");
+        queued.state = TaskState::Queued;
+        let shown = |filter: TaskFilter| -> Vec<&str> {
+            [&done, &partial, &replaced, &queued]
+                .into_iter()
+                .filter(|task| filter.includes(task))
+                .map(|task| task.id.as_str())
+                .collect()
+        };
+        assert_eq!(shown(TaskFilter::Active), ["partial", "queued"]);
+        assert_eq!(shown(TaskFilter::Attention), ["partial"]);
+        assert_eq!(shown(TaskFilter::Queued), ["queued"]);
+        assert_eq!(shown(TaskFilter::Finished), ["done", "replaced"]);
+    }
+
+    #[test]
+    fn task_order_shows_running_then_the_queue_in_run_order() {
+        use crate::workspace::TaskState;
+        let mut running = task_record("running");
+        running.state = TaskState::Running;
+        let mut first = task_record("first");
+        first.state = TaskState::Queued;
+        first.created = 1;
+        let mut second = task_record("second");
+        second.state = TaskState::Queued;
+        second.created = 2;
+        let mut repair = task_record("repair");
+        repair.state = TaskState::Queued;
+        repair.created = 3;
+        repair.plan.operation = course2md::execution::Operation::Reprocess {
+            base_version_dir: "/tmp/version".into(),
+            components: vec!["proofreading".into()],
+            prior_work_dir: None,
+        };
+        let mut attention = task_record("attention");
+        attention.state = TaskState::NeedsAttention;
+        let tasks = vec![attention, second, first, running, repair];
+        let order: Vec<&str> = super::task_order(&tasks, Some("repair"))
+            .into_iter()
+            .map(|i| tasks[i].id.as_str())
+            .collect();
+        assert_eq!(order, ["running", "repair", "second", "first", "attention"]);
+    }
+
+    #[test]
+    fn ai_retry_picks_notes_whose_ai_parts_failed_for_a_resendable_reason() {
+        use crate::workspace::TaskState;
+        let failed = |id: &str, message: &str| {
+            let mut task = task_record(id);
+            task.state = TaskState::Partial;
+            task.artifact = Some("/tmp/version".into());
+            task.outcomes = serde_json::json!({
+                "proofreading": {"status": "failed", "message": "正文处理未全部完成"},
+                "summary": {"status": "failed", "message": message},
+            });
+            task
+        };
+        let quota = failed("quota", "服务未完成此请求（HTTP 402）。");
+        let credentials = failed("credentials", "HTTP 401 unauthorized");
+        let mut replaced = failed("replaced", "HTTP 402");
+        replaced.handled_by = Some("next".into());
+        let mut complete = task_record("complete");
+        complete.state = TaskState::Complete;
+        let ids = super::ai_retry_task_ids(&[quota, credentials, replaced, complete]);
+        assert_eq!(ids, ["quota"]);
     }
 
     fn task_record(id: &str) -> crate::workspace::TaskRecord {
