@@ -2540,6 +2540,22 @@ impl Desktop {
         };
         components.sort();
         components.dedup();
+        // A refused retry (already handled, nothing to redo) is a passing notice;
+        // only a failed record write belongs in the persistent record error.
+        if let Err(error) = workspace
+            .state
+            .clone()
+            .reprocess(&id, components.clone(), resend.clone())
+        {
+            let title = workspace
+                .state
+                .task(&id)
+                .map(|task| task.plan.title.clone())
+                .unwrap_or_default();
+            self.message = Some(format!("无法补做「{title}」：{error:#}"));
+            cx.notify();
+            return;
+        }
         let result = workspace.transaction(|state| state.reprocess(&id, components, resend));
         match result {
             Ok(id) => {
