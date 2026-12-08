@@ -1182,7 +1182,11 @@ impl Desktop {
             "当前字幕尚未确认，请重新读取字幕，或明确选择其他文字来源"
         );
         let source = draft.source.clone().context("请先读取并确认视频")?;
-        self.build_plan_for_source(validation, draft, source, false)
+        // An unchecked online source resolves its subtitles when the task runs,
+        // the same way a batch import does, so it can queue as it is.
+        let discover_subtitles =
+            crate::import_ui::discovers_subtitles_at_runtime(&source, draft.options.source_mode);
+        self.build_plan_for_source(validation, draft, source, discover_subtitles)
     }
 
     fn build_plan_for_source(

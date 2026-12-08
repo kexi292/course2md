@@ -154,8 +154,21 @@ fn automatic_subtitle_fallback(
     true
 }
 
+/// An online source whose subtitles were never checked can start anyway: the
+/// engine reads them when the task runs, the same way batch imports do. A
+/// selected track, a pending read or a read error is still the user's call.
+pub(crate) fn discovers_subtitles_at_runtime(source: &source::Source, source_mode: usize) -> bool {
+    source.online
+        && source_mode == 0
+        && source.selected_subtitle.is_none()
+        && source.subtitle_request.is_none()
+        && source.subtitle_read_error.is_none()
+        && matches!(source.subtitles, SubtitleEvidence::Unchecked)
+}
+
 fn subtitle_needs_confirmation(source: &source::Source, source_mode: usize) -> bool {
     !uses_speech(source, source_mode)
+        && !discovers_subtitles_at_runtime(source, source_mode)
         && (source.selected_subtitle.is_none()
             || source.subtitle_request.is_some()
             || source.subtitle_read_error.is_some())
@@ -1862,6 +1875,8 @@ impl Desktop {
             } else {
                 subtitle.label.clone()
             }
+        } else if discovers_subtitles_at_runtime(source, self.task_options.source_mode) {
+            "自动读取字幕，没有字幕时识别声音".into()
         } else {
             match &source.subtitles {
                 SubtitleEvidence::Unchecked => "尚未检查可读取的字幕".into(),
@@ -2827,7 +2842,7 @@ impl Desktop {
     }
 
     /// Called by explicit workbench entry and initial restoration, never render.
-    /// Terminal tasks remain in the task list and recent notes after their input
+    /// Terminal tasks remain in the task list and library after their input
     /// has become a fresh form; an in-flight or edited input is never replaced.
     pub(super) fn prepare_workbench_input(
         &mut self,
@@ -3041,9 +3056,6 @@ impl Desktop {
                         cx,
                     ));
             }
-        }
-        if let Some(recent) = self.recent_notes_section(cx) {
-            view = view.child(recent);
         }
         if let Some(error) = &self.workspace_error {
             view = view.child(motion::enter(
@@ -4030,6 +4042,37 @@ mod tests {
         };
         assert!(uses_speech(&source, 0));
         assert!(!uses_speech(&source, 1));
+    }
+
+    #[test]
+    fn unchecked_online_subtitles_resolve_when_the_task_runs() {
+        let mut source = source::Source {
+            online: true,
+            subtitles: SubtitleEvidence::Unchecked,
+            ..Default::default()
+        };
+        // Auto mode lets the engine read subtitles while the task runs; there is
+        // nothing for the user to confirm before starting.
+        assert!(!subtitle_needs_confirmation(&source, 0));
+        // Explicit subtitle-only still waits for evidence.
+        assert!(subtitle_needs_confirmation(&source, 1));
+        assert!(!subtitle_needs_confirmation(&source, 2));
+        // A pending read or a reported failure is still a choice to make.
+        source.subtitle_request = Some(course2md::subtitle::file_track("lesson.srt".into(), None));
+        assert!(subtitle_needs_confirmation(&source, 0));
+        source.subtitle_request = None;
+        source.subtitle_read_error = Some(SubtitleReadError::Failed {
+            message: "字幕文件无法读取".into(),
+        });
+        assert!(subtitle_needs_confirmation(&source, 0));
+
+        // Local files have no runtime discovery, so an unchecked one still asks.
+        let local = source::Source {
+            online: false,
+            subtitles: SubtitleEvidence::Unchecked,
+            ..Default::default()
+        };
+        assert!(subtitle_needs_confirmation(&local, 0));
     }
 
     #[test]
