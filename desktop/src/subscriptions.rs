@@ -9,6 +9,10 @@ use std::collections::BTreeSet;
 /// How long after a check the next one becomes due.
 pub const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
+/// A channel listing under YouTube's request pacing takes close to a minute, so
+/// the workbench's 45-second preview deadline is too short here.
+pub const CHECK_TIMEOUT_SECS: u64 = 180;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Subscription {
     pub id: String,
