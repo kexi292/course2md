@@ -9,6 +9,10 @@ use std::collections::BTreeSet;
 /// How long after a check the next one becomes due.
 pub const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
+/// A channel listing under YouTube's request pacing takes close to a minute, so
+/// the workbench's 45-second preview deadline is too short here.
+pub const CHECK_TIMEOUT_SECS: u64 = 180;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Subscription {
     pub id: String,
@@ -72,6 +76,31 @@ impl Subscription {
             .cloned()
             .collect()
     }
+
+    /// One sentence describing the last check, shared by Settings and the workbench.
+    pub fn status_text(&self, checking: bool) -> String {
+        if checking {
+            return "正在检查…".into();
+        }
+        match (self.last_checked, &self.last_error) {
+            (None, _) => "尚未检查；订阅时已有的视频都视为已处理".into(),
+            (Some(at), Some(_)) => format!("{} 检查失败，明天会再试", checked_at(at)),
+            (Some(at), None) if self.last_added > 0 => {
+                format!("{} 检查，新加入 {} 个视频", checked_at(at), self.last_added)
+            }
+            (Some(at), None) => format!("{} 检查，没有新视频", checked_at(at)),
+        }
+    }
+}
+
+fn checked_at(seconds: u64) -> String {
+    chrono::DateTime::from_timestamp(seconds as i64, 0)
+        .map(|at| {
+            at.with_timezone(&chrono::Local)
+                .format("%m月%d日 %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
 }
 
 pub fn identities(candidates: &[crate::source::SourceCandidate]) -> BTreeSet<String> {
@@ -131,6 +160,22 @@ mod tests {
         sub.last_checked = Some(sub.created + CHECK_INTERVAL_SECS);
         assert!(!sub.due(sub.created + CHECK_INTERVAL_SECS + 60));
         assert!(sub.due(sub.created + 2 * CHECK_INTERVAL_SECS));
+    }
+
+    #[test]
+    fn status_sentences_describe_the_last_check() {
+        let mut sub = subscription(&[]);
+        assert_eq!(
+            sub.status_text(false),
+            "尚未检查；订阅时已有的视频都视为已处理"
+        );
+        assert_eq!(sub.status_text(true), "正在检查…");
+        sub.last_checked = Some(1_700_000_000);
+        assert!(sub.status_text(false).contains("没有新视频"));
+        sub.last_added = 2;
+        assert!(sub.status_text(false).contains("新加入 2 个视频"));
+        sub.last_error = Some("网络错误".into());
+        assert!(sub.status_text(false).contains("检查失败"));
     }
 
     #[test]

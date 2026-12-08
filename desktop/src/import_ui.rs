@@ -2903,6 +2903,114 @@ impl Desktop {
         }
     }
 
+    /// Followed channels: one row per channel with its last check and a check
+    /// action. Unsubscribing stays in Settings, where the same rows are managed.
+    fn subscription_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let subscriptions = &self.workspace.as_ref()?.state.subscriptions;
+        if subscriptions.is_empty() {
+            return None;
+        }
+        let mut section = v_flex().w_full().min_w_0().gap_3().child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .child(
+                    icons::schedule()
+                        .size(px(20.))
+                        .text_color(color(ACCENT_STRONG)),
+                )
+                .child(
+                    accessible_text("workbench-subscription-title", "频道订阅")
+                        .text_size(TEXT_TITLE)
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(div().flex_1())
+                .child(
+                    quiet("workbench-subscription-manage")
+                        .label("管理")
+                        .icon(icons::arrow_forward())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.settings_tab = 0;
+                            this.scrolls[Page::Settings as usize].set_offset(point(px(0.), px(0.)));
+                            this.open_settings(window, cx);
+                        })),
+                ),
+        );
+        section = section.child(
+            div()
+                .text_sm()
+                .text_color(color(MUTED))
+                .whitespace_normal()
+                .child("应用打开时每天检查一次，新视频会自动加入队列。"),
+        );
+        for (index, sub) in subscriptions.iter().enumerate() {
+            let checking = self.subscription_check.as_deref() == Some(sub.id.as_str());
+            let check_id = sub.id.clone();
+            section = section.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_3()
+                    .items_center()
+                    .p_3()
+                    .bg(color(SURFACE))
+                    .border_1()
+                    .border_color(color(CARD_LINE))
+                    .rounded(RADIUS_CARD)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                accessible_text(
+                                    format!("workbench-subscription-name-{index}"),
+                                    sub.name.clone(),
+                                )
+                                .min_w_0()
+                                .whitespace_normal()
+                                .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(
+                                accessible_text(
+                                    format!("workbench-subscription-status-{index}"),
+                                    sub.status_text(checking),
+                                )
+                                .text_sm()
+                                .text_color(color(GRAY)),
+                            )
+                            .when_some(
+                                sub.last_error.clone().filter(|_| !checking),
+                                |row, error| {
+                                    row.child(
+                                        accessible_text(
+                                            format!("workbench-subscription-error-{index}"),
+                                            error,
+                                        )
+                                        .text_sm()
+                                        .text_color(color(DANGER))
+                                        .whitespace_normal(),
+                                    )
+                                },
+                            ),
+                    )
+                    .child(
+                        quiet(format!("workbench-subscription-check-{index}"))
+                            .icon(icons::refresh())
+                            .label("立即检查")
+                            .loading(checking)
+                            .disabled(self.subscription_check.is_some() || self.queue_held)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.check_subscription_now(&check_id, cx)
+                            })),
+                    ),
+            );
+        }
+        Some(section)
+    }
+
     pub fn new_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let opening_result = self.reading && self.following_conversion.is_some();
         let linked_task = self.current_input_task(cx).cloned().filter(|task| {
@@ -3056,6 +3164,9 @@ impl Desktop {
                         cx,
                     ));
             }
+        }
+        if let Some(subscriptions) = self.subscription_section(cx) {
+            view = view.child(subscriptions);
         }
         if let Some(error) = &self.workspace_error {
             view = view.child(motion::enter(

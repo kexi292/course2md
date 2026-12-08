@@ -258,21 +258,28 @@ fn subtitle_failure_message(error: &anyhow::Error) -> String {
     }
 }
 
+/// Workbench reads keep the original short deadline so a stuck source does not
+/// hold the form. Subscription checks can list a whole channel under YouTube's
+/// pacing, so they pass their own, longer deadline.
+const PREVIEW_DEADLINE: Duration = Duration::from_secs(45);
+
 fn command(name: &str, args: &[&str], cancel: &AtomicBool) -> Result<Vec<u8>> {
-    command_output(name, args, cancel).map(|output| output.stdout)
+    command_output(name, args, cancel, PREVIEW_DEADLINE).map(|output| output.stdout)
 }
 
-fn command_output(name: &str, args: &[&str], cancel: &AtomicBool) -> Result<CommandOutput> {
+fn command_output(
+    name: &str,
+    args: &[&str],
+    cancel: &AtomicBool,
+    deadline: Duration,
+) -> Result<CommandOutput> {
     let start = Instant::now();
     let mut retries = 0;
     loop {
-        let result = command_once(name, args, cancel, start);
+        let result = command_once(name, args, cancel, start, deadline);
         let Err(error) = &result else { return result };
         let message = error.to_string();
-        if name != "yt-dlp"
-            || cancel.load(Ordering::Relaxed)
-            || start.elapsed() >= Duration::from_secs(45)
-        {
+        if name != "yt-dlp" || cancel.load(Ordering::Relaxed) || start.elapsed() >= deadline {
             return result;
         }
         if !course2md::fetch::is_bilibili_412(&message) {
@@ -284,17 +291,18 @@ fn command_output(name: &str, args: &[&str], cancel: &AtomicBool) -> Result<Comm
         retries += 1;
         let retry_at = Instant::now() + delay;
         while Instant::now() < retry_at {
-            check_preview_deadline(cancel, start)?;
+            check_preview_deadline(cancel, start, deadline)?;
             std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
 
-fn check_preview_deadline(cancel: &AtomicBool, start: Instant) -> Result<()> {
+fn check_preview_deadline(cancel: &AtomicBool, start: Instant, deadline: Duration) -> Result<()> {
     ensure!(!cancel.load(Ordering::Relaxed), "已取消读取");
     ensure!(
-        start.elapsed() < Duration::from_secs(45),
-        "读取超过 45 秒，请重新读取；也可以选择本地视频"
+        start.elapsed() < deadline,
+        "读取超过 {} 秒，请重新读取；也可以选择本地视频",
+        deadline.as_secs()
     );
     Ok(())
 }
@@ -304,8 +312,9 @@ fn command_once(
     args: &[&str],
     cancel: &AtomicBool,
     start: Instant,
+    deadline: Duration,
 ) -> Result<CommandOutput> {
-    check_preview_deadline(cancel, start)?;
+    check_preview_deadline(cancel, start, deadline)?;
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
     // yt-dlp 用共享搜索清单定位到绝对路径（随包自带 → PATH → 常见安装目录），
@@ -342,10 +351,10 @@ fn command_once(
         .spawn()
         .with_context(|| format!("无法启动 {name}，请在设置中检查运行环境"))?;
     let status = loop {
-        if cancel.load(Ordering::Relaxed) || start.elapsed() > Duration::from_secs(45) {
+        if cancel.load(Ordering::Relaxed) || start.elapsed() > deadline {
             crate::backend::terminate(&mut child);
             let _ = child.wait();
-            check_preview_deadline(cancel, start)?;
+            check_preview_deadline(cancel, start, deadline)?;
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -427,27 +436,46 @@ pub fn inspect(input: String, online: bool, cancel: Arc<AtomicBool>) -> Result<S
 /// The caller owns draft/revision matching; every successful return also checks
 /// cancellation, including after optional cover work and local content hashing.
 pub fn probe(input: String, online: bool, cancel: Arc<AtomicBool>) -> Result<SourceProbe> {
+    probe_with_deadline(input, online, cancel, PREVIEW_DEADLINE, true)
+}
+
+/// `with_subtitles` costs another yt-dlp pass over every subtitle channel, so a
+/// subscription listing only has to confirm the channel and its videos.
+pub fn probe_with_deadline(
+    input: String,
+    online: bool,
+    cancel: Arc<AtomicBool>,
+    deadline: Duration,
+    with_subtitles: bool,
+) -> Result<SourceProbe> {
     ensure!(!cancel.load(Ordering::Relaxed), "已取消读取");
     if !online {
         return inspect_local(input, &cancel).map(SourceProbe::Single);
     }
     validate_url(&input)?;
-    let output = online_metadata(&input, true, &cancel);
-    let (metadata, subtitle_failure) = match output {
-        Ok(output) => (
+    let (metadata, subtitle_failure) = if with_subtitles {
+        match online_metadata(&input, true, &cancel, deadline) {
+            Ok(output) => (
+                course2md::fetch::parse_online_probe(&output.stdout, &input, &output.stderr)?,
+                None,
+            ),
+            Err(error) => {
+                ensure!(!cancel.load(Ordering::Relaxed), "已取消读取");
+                // A subtitle channel can fail while basic metadata remains available.
+                // Preserve that video and the failure evidence instead of claiming no captions.
+                let basic = online_metadata(&input, false, &cancel, deadline)?;
+                (
+                    course2md::fetch::parse_online_probe(&basic.stdout, &input, &basic.stderr)?,
+                    Some(subtitle_failure_message(&error)),
+                )
+            }
+        }
+    } else {
+        let output = online_metadata(&input, false, &cancel, deadline)?;
+        (
             course2md::fetch::parse_online_probe(&output.stdout, &input, &output.stderr)?,
             None,
-        ),
-        Err(error) => {
-            ensure!(!cancel.load(Ordering::Relaxed), "已取消读取");
-            // A subtitle channel can fail while basic metadata remains available.
-            // Preserve that video and the failure evidence instead of claiming no captions.
-            let basic = online_metadata(&input, false, &cancel)?;
-            (
-                course2md::fetch::parse_online_probe(&basic.stdout, &input, &basic.stderr)?,
-                Some(subtitle_failure_message(&error)),
-            )
-        }
+        )
     };
     let result = match metadata {
         course2md::fetch::OnlineProbe::Collection {
@@ -539,6 +567,7 @@ fn online_metadata(
     input: &str,
     with_subtitles: bool,
     cancel: &AtomicBool,
+    deadline: Duration,
 ) -> Result<CommandOutput> {
     let mut args = vec![
         "--ignore-config",
@@ -556,7 +585,7 @@ fn online_metadata(
         args.extend(["--write-subs", "--write-auto-subs", "--sub-langs", "all"]);
     }
     args.extend(["--", input]);
-    command_output("yt-dlp", &args, cancel)
+    command_output("yt-dlp", &args, cancel, deadline)
 }
 
 pub fn cache_remote_cover(url: &str, cancel: &AtomicBool) -> Result<PathBuf> {
@@ -781,7 +810,7 @@ pub fn refresh_subtitles(
             &source.identity,
         ));
     }
-    let output = online_metadata(&source.input, true, &cancel)
+    let output = online_metadata(&source.input, true, &cancel, PREVIEW_DEADLINE)
         .map_err(|error| anyhow::anyhow!(subtitle_failure_message(&error)))?;
     match course2md::fetch::parse_online_probe(&output.stdout, &source.input, &output.stderr)? {
         course2md::fetch::OnlineProbe::Video { mut video } => {
@@ -913,6 +942,7 @@ pub fn read_subtitle(
                             &source.input,
                         ],
                         &cancel,
+                        PREVIEW_DEADLINE,
                     )?;
                     match course2md::fetch::parse_online_probe(
                         &output.stdout,
@@ -1212,10 +1242,39 @@ mod tests {
         assert!(
             check_preview_deadline(
                 &AtomicBool::new(false),
-                Instant::now() - Duration::from_secs(46)
+                Instant::now() - Duration::from_secs(46),
+                PREVIEW_DEADLINE
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_listing_uses_its_own_deadline_instead_of_the_preview_limit() {
+        let error = probe_with_deadline(
+            "https://www.youtube.com/@example".into(),
+            true,
+            Arc::new(AtomicBool::new(false)),
+            Duration::ZERO,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("读取超过 0 秒"), "{error}");
+    }
+
+    #[test]
+    #[ignore = "requires yt-dlp, the configured proxy and network access"]
+    fn a_channel_listing_fits_the_subscription_deadline() {
+        let probe = probe_with_deadline(
+            "https://www.youtube.com/@lidangzzz".into(),
+            true,
+            Arc::new(AtomicBool::new(false)),
+            Duration::from_secs(crate::subscriptions::CHECK_TIMEOUT_SECS),
+            false,
+        )
+        .unwrap();
+        assert!(matches!(probe, SourceProbe::Collection { .. }));
     }
 
     #[test]

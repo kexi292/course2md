@@ -1485,7 +1485,13 @@ impl Desktop {
         self.subscription_check = Some(subscription.id.clone());
         let input = subscription.input.clone();
         let listing = crate::spawn_blocking_io(move || {
-            source::probe(input, true, Arc::new(std::sync::atomic::AtomicBool::new(false)))
+            source::probe_with_deadline(
+                input,
+                true,
+                Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                std::time::Duration::from_secs(crate::subscriptions::CHECK_TIMEOUT_SECS),
+                false,
+            )
         });
         cx.spawn(async move |this, cx| {
             let result = listing

@@ -428,12 +428,6 @@ fn settings_tab_label(index: usize) -> &'static str {
     ["生成笔记", "服务与账号", "存储", "应用", "外观"][index.min(4)]
 }
 
-fn checked_at(seconds: u64) -> String {
-    chrono::DateTime::from_timestamp(seconds as i64, 0)
-        .map(|at| at.with_timezone(&chrono::Local).format("%m月%d日 %H:%M").to_string())
-        .unwrap_or_default()
-}
-
 fn group(id: &'static str, title: &'static str) -> Div {
     let icon = match id {
         "subscription-settings" => icons::schedule(),
@@ -4273,18 +4267,7 @@ impl Desktop {
         ));
         for (index, sub) in subscriptions.iter().enumerate() {
             let checking = self.subscription_check.as_deref() == Some(sub.id.as_str());
-            let status = if checking {
-                "正在检查…".to_owned()
-            } else {
-                match (sub.last_checked, &sub.last_error) {
-                    (None, _) => "尚未检查；订阅时已有的视频都视为已处理".to_owned(),
-                    (Some(at), Some(_)) => format!("{} 检查失败，明天会再试", checked_at(at)),
-                    (Some(at), None) if sub.last_added > 0 => {
-                        format!("{} 检查，新加入 {} 个视频", checked_at(at), sub.last_added)
-                    }
-                    (Some(at), None) => format!("{} 检查，没有新视频", checked_at(at)),
-                }
-            };
+            let status = sub.status_text(checking);
             let check_id = sub.id.clone();
             let remove_id = sub.id.clone();
             view = view.child(
