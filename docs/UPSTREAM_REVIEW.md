@@ -103,3 +103,103 @@ native GUI walkthrough was performed for this backend-only integration. Existing
 desktop compiler warnings remain. Timeline atomic writes inherit the helper's
 documented lack of parent-directory fsync on sudden power loss; NPU tokens are
 still passed to the local worker through process arguments.
+
+## Upstream Progress Survey (2026-11-11)
+
+Read-only survey. Nothing in this section has been integrated, built or tested;
+no commit was made for it. It records what upstream (`mizorewww/course2md`) has
+done since the previous review and which of it still matches a real gap in this
+fork.
+
+### Snapshots and distance
+
+- Previous review source: `a8b744d9` (2026-10-16), already contained in
+  `upstream/main`. That review covered upstream through rc.9 (`dcaa270`).
+- Upstream now: `486a5a83` (2026-11-11), `v3.0.0-alpha.6`.
+- This fork's merge base with upstream: `edad2ee` (2026-09-10). From that base
+  the fork has 181 commits of its own and upstream has 1836; the histories
+  diverge rather than one containing the other.
+- Between `dcaa270` and `upstream/main`: 1546 commits, of which 298 touch the
+  engine sources and span 2026-10-17 onward — i.e. new material since the last
+  review, not re-treads of already-absorbed fixes.
+
+### Structural change: upstream is no longer copyable wholesale
+
+Upstream split one crate into a workspace on 2026-10-31 (`757c2a3a`):
+`crates/c2m-{core,config,process,protocol,i18n,artifact,ai,asr,source,dispatch,engine,test-http}`,
+the CLI as `crates/course2md`, and the desktop as `desktop/{ui,tasks,store,prefs,reader-core,accounts}`.
+This fork keeps `src/` as one library plus a single `desktop` crate, and its
+desktop is a different UI (fork-specific reader, library, settings) rather than
+the upstream Material 3 rebuild. Consequences:
+
+- Engine fixes committed before the split (through 2026-10-30) still apply to
+  `src/*.rs` and can be adapted file by file.
+- Engine fixes after the split live in `crates/*` and need porting by hand; the
+  file paths no longer line up.
+- Desktop changes land in the upstream desktop, which the standing decision
+  excludes. Only desktop *behaviour* is listed below; layout, motion, colour and
+  navigation changes are not candidates.
+- Upstream also depends on three crates it published from this codebase
+  (`subtitle-parse 0.1`, `slide-detect 0.1`, `mirror-fetch 0.1`). Adopting them
+  would replace fork modules; treat as a separate architectural decision.
+
+### Still a real gap in this fork (candidates to absorb)
+
+Ordered by risk to this fork. Each was confirmed against current fork code, not
+inferred from the upstream commit message.
+
+| # | Gap in this fork | Upstream reference | Notes for adaptation |
+| --- | --- | --- | --- |
+| 1 | `src/checkpoint.rs:235` reads the JSONL with `read_to_string`; a crash that tears the last line inside a multi-byte character makes the **whole** checkpoint unreadable, losing every earlier segment and failing every resume. `valid_len` repair is only reachable after a successful read. | `84c0e0c4` | ~60 lines, self-contained (`complete_text` + test). Highest value per line changed. |
+| 2 | `src/runtime.rs:131` `drain_stderr` uses `lines().map_while(Result::ok)`; one non-UTF-8 line (a Windows tool writing GBK) ends the drain thread, freezing `StderrTail` and eventually blocking the child on a full pipe. `src/fetch.rs` already does this correctly with `read_until` + `from_utf8_lossy`. | `440144a4` (lossy half) | Also adds `\r` handling for progress redraws. |
+| 3 | `src/scene.rs:191` requires `stable_for >= 0.8s` in the default `stable` mode and the EOF flush also requires stability, so continuously moving footage (no stable frame) yields **zero** screenshots. The fork has a text-only fallback (`acba5456`), so the run does not fail, but it silently loses all imagery. | `d8e042e2` | Behaviour fix: after finding no stable picture, rescan with `stable_secs = 0` (one picture per cooldown). A small local change; `slide-detect` is not required. |
+| 4 | `src/subtitle.rs:440` dedups only byte-identical adjacent cues; real YouTube rolling captions (`hello` → `hello world` → `hello world again`) keep duplicating words. The existing test only covers the identical-cue shape. | `62c7546d` | Larger (228 lines) but self-contained in `src/subtitle.rs`; also fixes `<`/`>` in authored text (see #5). |
+| 5 | `src/subtitle.rs:470` `clean_cue_text` strips everything between `<` and `>`, so literal `a < b` in captions is destroyed, and a stray `<` drops the rest of the line. | `62c7546d` (`is_cue_tag`) | Same commit as #4; take together. |
+| 6 | Subtitle track ranking (`src/subtitle.rs:190`) is preferences → interface language → original language, so a Chinese interface outranks the video's own language; and no track can be identified as a machine **translation** (`tlang=`), so an auto-translated `zh` track can beat `en` original. | `56b1f880` (mark `translated`), `cd6e1d0a`, `29a53c74` | Needs a `translated` field on `SubtitleTrack` (serde-default, so saved evidence stays readable) and the ordering rule; medium size. |
+| 7 | `src/fetch.rs:718` fetches only `tracks.first()`; if that track fails to download (429 etc.) the run fails instead of trying the next candidate. | `640cfb2e` | Needs a bounded fallback loop; touches CLI and desktop selection. |
+| 8 | yt-dlp probe/subtitle calls (`src/fetch.rs:975` `run_output`) have no overall timeout and no `tokio::select!` against `watch_control`, so a hung yt-dlp ignores pause/cancel until it returns; stdin is also inherited (no `--no-input`), so an interactive prompt can block. Downloads are already cancellable. | `138ef2bf` | The fork already has `runtime::run_bounded`; adaptation is narrower than upstream's. |
+| 9 | `src/models.rs:314` downloads never resume (`fs::File::create` per attempt, no `Range`), and verification is `Content-Length` + GGUF magic only — no content hash. `src/models.rs` even states "retrying starts a fresh download". Mirror choice is `HF_ENDPOINT` only. | `acea4195` (620-line `download.rs` + `hub.rs`), `mirror-fetch` | Largest item. Upstream's host list/mirror probing is a project decision (domestic mirrors by IP), not a mechanical port. Recommend adopting resume + verification first, mirror policy later. |
+| 10 | `src/llm.rs:195` sets only a 300 s total deadline; there is no "no bytes for N seconds" stall test, so a slow-but-alive stream holds a worker for the full 300 s (× up to 10 retries). `test_connection` (`src/llm.rs:1162`) uses `into_json` with no size cap. | `b1c65dee` (ureq 3, needs dependency upgrade), `f4b56372` (size cap, portable) | `f4b56372` alone can be adapted; the stall fix would need `timeout_read` (present in ureq 2) and does not require ureq 3. |
+| 11 | `src/runtime.rs` `ManagedChild` kills only the direct child; `src/fetch.rs` never sets `process_group`, so yt-dlp's own ffmpeg merge child is orphaned when a download is cancelled. On Windows the NPU worker's Python grandchild survives because only `uv` is killed. | `440144a4` (`terminate_tree`), `e22569ae` (Windows NPU) | Behaviour, applies to `src/`, not just desktop. |
+| 12 | NPU is bound to the Linux device node (`src/npu.rs:15` `/dev/accel/accel0`) and the default alias maps `""` to `Qwen3-ASR-1.7B`, which upstream found cannot load. NPU therefore cannot be selected or work on Windows. | `e22569ae`, `c67446eb`, `3959a49a` | Relevant to this fork's Windows branch specifically; large (PowerShell device query, launcher, default migration). |
+| 13 | `src/llm.rs:60/111` and `src/settings.rs` derive `Debug` on structs holding `api_key`; nothing prints them today, and CLI output already masks keys, so this is latent rather than active. Desktop redaction (`desktop/src/backend.rs:84`) also omits `translation.api_key`. | `381680fa` | Cheap hardening; `Redacted` wrapper + one test. |
+| 14 | `src/render.rs:37` parses any string with `url::Url::parse`; a Windows path rendered on another platform becomes a bogus `c:/…?t=30` link. On Windows itself `from_file_path` handles it, so this only affects cross-platform notes. | `83af80b9` | ~15 lines; also needs `md_link_target`-style escaping that the fork lacks. |
+| 15 | No parent-process watchdog: if the desktop is killed (not quit), the engine keeps running invisibly — its output goes to a dead pipe and it keeps writing the task. Shutdown is cooperative via `control.json` only. | `1678b878`, `f29950d6` | 30 lines, unix-only as upstream ships it; on Windows it would need its own mechanism. |
+| 16 | `src/doctor.rs:13` runs tool version checks with no timeout; a hung `yt-dlp --version` hangs `doctor`. | `c86e1a15`/`fd317a44` context | Trivial with `run_bounded`. |
+
+### Present upstream, but already equivalent or not needed here
+
+- Free-service 5xx classification: this fork already returns `retryable: true,
+  uncertain: false` (`src/dispatch.rs:747`), so `f5eb0fca` changes nothing.
+- API keys in CLI output: `config show`, `llm status` and `doctor` already mask
+  them (`src/settings.rs:376`, `src/llm.rs:1287`, `src/doctor.rs:161`).
+- Windows process-tree kill on cancel: the desktop already uses
+  `killpg`/`taskkill /T` (`desktop/src/backend.rs:306`); the gaps are the core
+  `src/` spawns (#11), not the desktop path.
+- Large-file hashing and publishing off async workers, sidecar `.srt`/`.vtt`
+  discovery at absolute paths, atomic timeline rewrite, HTML image inlining,
+  UTF-8 manifests, bearer-header zeroization, PATHEXT launchers, cancellable
+  retry waits, NPU session tokens: absorbed in the previous review and still
+  present.
+- i18n, four-language catalog, Codex/Ollama login, Qwen ASR chat mode, one-note-
+  per-video rewrite, library sorting, Windows installer: out of scope (UI,
+  authentication, artifact model or packaging policy), as recorded above.
+- Large upstream refactors that only reshuffle modules (`757c2a3a` and the
+  `engine:`/`crates:` series): behaviour-preserving, no value to port.
+
+### Recommended order if this is taken up
+
+1. #1 checkpoint torn tail, #2 stderr decoding, #16 doctor timeout — small,
+   self-contained, testable, no API change.
+2. #5 + #4 subtitle text handling, then #6 `translated` ranking and #7 track
+   fallback — the two are adjacent in the same file but should stay separate
+   commits.
+3. #3 zero-screenshot fallback, #11 process-tree termination, #15 parent
+   watchdog — behaviour, needs a real run to verify, not just tests.
+4. #10 stall timeout + size cap, #8 yt-dlp bound/cancel, #14 link parsing.
+5. #9 download resume + verification; #12 Windows NPU — largest, and #13 is
+   folded in whenever those files are touched.
+
+None of these were applied. The fork's `main` is 2 commits ahead of
+`origin/main` and `feature/windows-desktop-setup` is 3 commits behind `main`
+with no commits of its own, as it stood before this survey.
