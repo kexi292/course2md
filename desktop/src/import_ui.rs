@@ -2842,7 +2842,7 @@ impl Desktop {
     }
 
     /// Called by explicit workbench entry and initial restoration, never render.
-    /// Terminal tasks remain in the task list and recent notes after their input
+    /// Terminal tasks remain in the task list and library after their input
     /// has become a fresh form; an in-flight or edited input is never replaced.
     pub(super) fn prepare_workbench_input(
         &mut self,
@@ -3056,9 +3056,6 @@ impl Desktop {
                         cx,
                     ));
             }
-        }
-        if let Some(recent) = self.recent_notes_section(cx) {
-            view = view.child(recent);
         }
         if let Some(error) = &self.workspace_error {
             view = view.child(motion::enter(
